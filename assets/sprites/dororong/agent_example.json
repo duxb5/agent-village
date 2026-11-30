@@ -1,0 +1,21 @@
+{
+  "cell": 128,
+  "rows": {
+    "idle": { "row": 0, "frames": 8, "frameMs": 100, "scale": 1.0 },
+    "work": { "row": 1, "frames": 8, "frameMs": 80, "scale": 1.0 },
+    "think": { "row": 2, "frames": 8, "frameMs": 140, "scale": 1.0 },
+    "thinkLong": { "row": 3, "frames": 8, "frameMs": 140, "scale": 1.0 },
+    "wait": { "row": 4, "frames": 8, "frameMs": 90, "scale": 1.0 },
+    "error": { "row": 5, "frames": 8, "frameMs": 80, "scale": 1.0 },
+    "errorBig": { "row": 6, "frames": 8, "frameMs": 80, "scale": 1.0 },
+    "done": { "row": 7, "frames": 8, "frameMs": 100, "scale": 1.0 },
+    "testPass": { "row": 8, "frames": 8, "frameMs": 90, "scale": 1.0 },
+    "testFail": { "row": 9, "frames": 8, "frameMs": 90, "scale": 1.0 },
+    "send": { "row": 10, "frames": 8, "frameMs": 90, "scale": 1.0 },
+    "recv": { "row": 11, "frames": 8, "frameMs": 90, "scale": 1.0 },
+    "idleLong": { "row": 12, "frames": 8, "frameMs": 150, "scale": 1.0 },
+    "sleep": { "row": 13, "frames": 6, "frameMs": 140, "scale": 1.0 },
+    "sleepDeep": { "row": 14, "frames": 8, "frameMs": 160, "scale": 1.0 },
+    "sub": { "row": 15, "frames": 8, "frameMs": 100, "scale": 1.0 }
+  }
+}
