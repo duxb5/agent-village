@@ -541,17 +541,37 @@ export function gridToNormalized(spec) {
 
 const snapHalf = (v) => Math.round(v * 2) / 2;
 
-function splitBandX(count, startX, totalW, gap = 0.5) {
+const TIER_WIDTH_WEIGHT = Object.freeze({ 1: 0.72, 2: 0.85, 3: 1.0, 4: 1.22, 5: 1.48 });
+const TIER_SINGLE_MAX_W = Object.freeze({ 1: 7.0, 2: 8.5, 3: 10.5, 4: 12.5, 5: 15.0 });
+
+function splitBandWeightedX(items, startX, totalW, gap = 0.5, weightOf = () => 1, maxSingleWOf = null) {
+  const count = items.length;
   if (count <= 0) return [];
-  const rawW = (totalW - gap * (count - 1)) / count;
-  const baseW = Math.max(2, Math.floor(rawW * 2) / 2);
-  let extraUnits = Math.max(0, Math.round((totalW - gap * (count - 1) - baseW * count) * 2));
+  if (count === 1 && maxSingleWOf) {
+    const cap = maxSingleWOf(items[0]);
+    const gw = snapHalf(Math.max(3, Math.min(totalW, cap || totalW)));
+    return [{ gx: snapHalf(startX), gw }];
+  }
+  const usableUnits = Math.max(count * 4, Math.round((totalW - gap * (count - 1)) * 2));
+  const minUnits = count * 6 <= usableUnits ? 6 : Math.max(4, Math.floor(usableUnits / count));
+  const extraUnits = Math.max(0, usableUnits - minUnits * count);
+
+  const weights = items.map((it) => Math.max(0.1, Number(weightOf(it)) || 1));
+  const sumW = weights.reduce((a, b) => a + b, 0);
+  const rawExtras = weights.map((w) => (extraUnits * w) / sumW);
+  const floors = rawExtras.map((v) => Math.floor(v));
+  let rem = extraUnits - floors.reduce((a, b) => a + b, 0);
+  const order = rawExtras
+    .map((v, idx) => ({ idx, frac: v - floors[idx], w: weights[idx] }))
+    .sort((a, b) => b.frac - a.frac || b.w - a.w || a.idx - b.idx);
+  for (let i = 0; i < rem && i < order.length; i += 1) {
+    floors[order[i].idx] += 1;
+  }
+
   const out = [];
   let x = startX;
   for (let i = 0; i < count; i += 1) {
-    const add = extraUnits > 0 ? 0.5 : 0;
-    if (extraUnits > 0) extraUnits -= 1;
-    const gw = snapHalf(baseW + add);
+    const gw = snapHalf((minUnits + floors[i]) / 2);
     out.push({ gx: snapHalf(x), gw });
     x = snapHalf(x + gw + gap);
   }
@@ -561,19 +581,31 @@ function splitBandX(count, startX, totalW, gap = 0.5) {
 /**
  * Deterministically snap and pack all rooms on one floor into clean 0.5-grid rows/columns
  * while keeping the elevator lock (gx 19..24, gy 0..6) and a central horizontal corridor clear.
+ * Project room widths scale proportionally with size_tier (Lv.1..Lv.5).
  *
  * @param {object[]} floorRooms - Resolved room specs on a single floor.
+ * @param {object|null} [topology] - Optional topology for size_tier lookup.
  * @returns {Record<string, {floor: string, gx: number, gy: number, gw: number, gh: number, doorSide: string}>}
  */
-export function arrangeFloorGrid(floorRooms = []) {
+export function arrangeFloorGrid(floorRooms = [], topology = null) {
   if (!Array.isArray(floorRooms) || floorRooms.length === 0) return {};
   const floor = floorRooms[0].floor || "1F";
   const result = {};
 
+  const tierOf = (r) => {
+    const raw = findProject(r.id, topology)?.size_tier ?? r.size_tier ?? 3;
+    const n = Number(raw);
+    return Number.isFinite(n) ? Math.max(1, Math.min(5, Math.round(n))) : 3;
+  };
+  const weightOf = (r) => {
+    if (r.kind && r.kind !== "project") return 1;
+    return TIER_WIDTH_WEIGHT[tierOf(r)] || 1;
+  };
+
   const shared = floorRooms.filter((r) => r.kind && r.kind !== "project");
   const projects = floorRooms.filter((r) => !r.kind || r.kind === "project");
 
-  // Stable order: Entrance -> Lounge -> Hubs -> Projects (by existing gy, gx, id)
+  // Stable order: Entrance -> Lounge -> Hubs -> Projects (higher Lv first for prime rows, then gy/gx/id)
   const sharedRank = (id) => {
     if (id === ENTRANCE_ID) return 0;
     if (id === LOUNGE_ID) return 1;
@@ -581,10 +613,21 @@ export function arrangeFloorGrid(floorRooms = []) {
     return h >= 0 ? 2 + h : 10;
   };
   shared.sort((a, b) => sharedRank(a.id) - sharedRank(b.id) || (a.id < b.id ? -1 : 1));
-  projects.sort((a, b) => (a.gy ?? 0) - (b.gy ?? 0) || (a.gx ?? 0) - (b.gx ?? 0) || (a.id < b.id ? -1 : 1));
+  projects.sort(
+    (a, b) =>
+      tierOf(b) - tierOf(a) ||
+      (a.gy ?? 0) - (b.gy ?? 0) ||
+      (a.gx ?? 0) - (b.gx ?? 0) ||
+      (a.id < b.id ? -1 : 1)
+  );
+
+  const maxSingleWOf = (r) => {
+    if (r.kind && r.kind !== "project") return null;
+    return TIER_SINGLE_MAX_W[tierOf(r)] || 10.5;
+  };
 
   const placeRow = (items, startX, totalW, gy, gh, doorSide, gap = 0.5) => {
-    const slots = splitBandX(items.length, startX, totalW, gap);
+    const slots = splitBandWeightedX(items, startX, totalW, gap, weightOf, maxSingleWOf);
     items.forEach((item, idx) => {
       result[item.id] = {
         floor,

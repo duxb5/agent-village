@@ -85,9 +85,9 @@ const CAST_VERSION = "5"; // bump with every agent sheet change (v5: cell gutter
 const CAST_AGENTS = ["claude", "codex", "antigravity", "muse"];
 const CAST_SCALE = 1.2;
 const CAST_SUB_SCALE = 0.75; // subagents are drawn smaller so rooms don't fill with look-alikes
-// Overall Dororong size (agents, subagents, secretaries, stand-ins). Tried 2x (overflowed rooms), 1.5x and 1
-// on 2026-11-30 after the eye-based per-con scales; the user settled on 1.25.
-const DORORONG_SIZE = 1.25;
+// Overall Dororong size (agents, subagents, secretaries, stand-ins). 1.25 was only needed because crowded rooms
+// shrank characters; with that shrink removed (AV-35) the user went back to 1 (2026-11-30).
+const DORORONG_SIZE = 1;
 // Editor slider on top of the default (layout.settings.charScale, 1..2).
 function charSizeFactor(state) {
   const v = Number(state?.layout?.settings?.charScale);

@@ -384,3 +384,34 @@ test("arrangeFloorGrid snaps every room to 0.5 grid without overlap or elevator 
     }
   }
 });
+
+test("arrangeFloorGrid allocates wider rooms to higher size_tier projects", () => {
+  const rooms = [
+    { id: "Lounge", kind: "lounge", floor: "1F", gx: 4.5, gy: 0.5, gw: 14, gh: 5.5 },
+    { id: "big", kind: "project", floor: "1F", gx: 0, gy: 8, gw: 5, gh: 5 },
+    { id: "mid", kind: "project", floor: "1F", gx: 6, gy: 8, gw: 5, gh: 5 },
+    { id: "small", kind: "project", floor: "1F", gx: 12, gy: 8, gw: 5, gh: 5 },
+  ];
+  const topology = {
+    projects: [
+      { id: "big", size_tier: 5 },
+      { id: "mid", size_tier: 3 },
+      { id: "small", size_tier: 1 },
+    ],
+  };
+  const arranged = arrangeFloorGrid(rooms, topology);
+  assert.ok(arranged.big.gw > arranged.mid.gw, `Lv.5 (${arranged.big.gw}) > Lv.3 (${arranged.mid.gw})`);
+  assert.ok(arranged.mid.gw > arranged.small.gw, `Lv.3 (${arranged.mid.gw}) > Lv.1 (${arranged.small.gw})`);
+
+  // Single Lv.1 room on its own row should stay compact rather than stretching across all 18 cols
+  const twoF = arrangeFloorGrid(
+    [
+      { id: "big", kind: "project", floor: "2F", gx: 0, gy: 0, gw: 5, gh: 5 },
+      { id: "mid", kind: "project", floor: "2F", gx: 6, gy: 0, gw: 5, gh: 5 },
+      { id: "small", kind: "project", floor: "2F", gx: 0, gy: 8, gw: 5, gh: 5 },
+    ],
+    topology
+  );
+  assert.ok(twoF.small.gw <= 7.5, `lone Lv.1 room capped (${twoF.small.gw})`);
+  assert.ok(twoF.big.gw > twoF.mid.gw, `2F Lv.5 (${twoF.big.gw}) > Lv.3 (${twoF.mid.gw})`);
+});

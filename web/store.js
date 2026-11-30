@@ -1182,7 +1182,7 @@ export function createStore() {
       mutateLayout((next) => {
         const resolved = resolveAllRooms(state.topology?.projects || [], next, state.topology);
         const floorRooms = resolved?.byFloor?.[floor] || [];
-        const arranged = arrangeFloorGrid(floorRooms);
+        const arranged = arrangeFloorGrid(floorRooms, state.topology);
         for (const [roomId, spec] of Object.entries(arranged)) {
           next.rooms[roomId] = { ...spec };
         }
