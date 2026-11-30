@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Agent Village — Ecosystem Overview</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/web/styles.css">
+</head>
+<body>
+  <header id="topbar" role="banner">
+    <div class="topbar-brand">
+      <span class="brand-mark" aria-hidden="true">AV</span>
+      <h1 class="brand-title">Agent Village</h1>
+      <span id="conn-status" class="conn-badge conn-connecting" title="SSE 연결 상태">연결 중...</span>
+    </div>
+
+    <div class="topbar-agents" role="group" aria-label="에이전트 상태">
+      <button type="button" class="agent-chip" data-agent="claude" title="Claude 활성 세션 포커스">
+        <span class="agent-dot"></span>
+        <span class="agent-label">Claude</span>
+        <span class="agent-count"></span>
+      </button>
+      <button type="button" class="agent-chip" data-agent="codex" title="Codex 활성 세션 포커스">
+        <span class="agent-dot"></span>
+        <span class="agent-label">Codex</span>
+        <span class="agent-count"></span>
+      </button>
+      <button type="button" class="agent-chip" data-agent="antigravity" title="Antigravity 활성 세션 포커스">
+        <span class="agent-dot"></span>
+        <span class="agent-label">AGY</span>
+        <span class="agent-count"></span>
+      </button>
+      <button type="button" class="agent-chip" data-agent="muse" title="Muse 활성 세션 포커스">
+        <span class="agent-dot"></span>
+        <span class="agent-label">Muse</span>
+        <span class="agent-count"></span>
+      </button>
+    </div>
+
+    <div class="topbar-controls">
+      <div class="layer-switch-group" role="group" aria-label="연결 레이어 토글">
+        <button type="button" class="layer-btn is-active" data-layer="dataFlow" aria-pressed="true" title="데이터 흐름 배선 토글">
+          <span class="layer-dot layer-dot-data"></span>
+          <span>데이터</span>
+        </button>
+        <button type="button" class="layer-btn is-active" data-layer="sharedInfra" aria-pressed="true" title="공용 인프라 배선 토글">
+          <span class="layer-dot layer-dot-infra"></span>
+          <span>인프라</span>
+        </button>
+        <button type="button" class="layer-btn" data-layer="hubs" aria-pressed="false" title="허브 존 케이블 토글 (방/허브 클릭 시 자동 점등)">
+          <span class="layer-dot layer-dot-hub"></span>
+          <span>허브</span>
+        </button>
+        <button type="button" class="layer-btn is-active" data-layer="collab" aria-pressed="true" title="실시간 에이전트 협업/위임 빔 토글">
+          <span class="layer-dot layer-dot-collab"></span>
+          <span>협업</span>
+        </button>
+      </div>
+
+      <div class="filter-group" aria-label="생태계 필터">
+        <select id="filter-mcp" class="filter-select" aria-label="MCP 필터" title="MCP 서버별 필터">
+          <option value="">MCP: 전체</option>
+        </select>
+        <select id="filter-auth" class="filter-select" aria-label="인증 필터" title="인증 방식별 필터">
+          <option value="">인증: 전체</option>
+        </select>
+        <select id="filter-skill" class="filter-select" aria-label="스킬 필터" title="스킬별 필터">
+          <option value="">스킬: 전체</option>
+        </select>
+        <select id="filter-routine" class="filter-select" aria-label="루틴 필터" title="자동화 루틴별 필터">
+          <option value="">루틴: 전체</option>
+        </select>
+        <button type="button" id="btn-clear-filters" class="tool-btn tool-btn-subtle" hidden title="필터 및 검색 초기화">
+          초기화
+        </button>
+      </div>
+
+      <div class="search-wrap">
+        <input id="search-input" type="search" placeholder="프로젝트·MCP·스킬 검색..." aria-label="프로젝트 및 생태계 검색">
+      </div>
+
+      <button type="button" id="btn-refresh" class="tool-btn" title="워크스페이스 토폴로지 다시 스캔">
+        새로고침
+      </button>
+      <button type="button" id="btn-edit-mode" class="tool-btn tool-btn-edit" aria-pressed="false" title="방·가구 배치 편집 모드">
+        🛠 편집 모드
+      </button>
+    </div>
+  </header>
+
+  <main id="main-layout">
+    <section id="village-stage" aria-label="Agent Village 2.5D 오피스 캔버스">
+      <canvas id="village-canvas"></canvas>
+      <svg id="relations-svg" aria-hidden="true"></svg>
+
+      <div id="edit-toolbar" class="edit-toolbar" hidden role="toolbar" aria-label="레이아웃 편집 도구">
+        <button type="button" id="btn-edit-undo" class="edit-tool-btn" title="실행 취소 (Ctrl+Z)">↩ 실행 취소</button>
+        <button type="button" id="btn-edit-redo" class="edit-tool-btn" title="다시 실행 (Ctrl+Y)">↪ 다시 실행</button>
+        <span class="edit-tool-sep" aria-hidden="true"></span>
+        <button type="button" id="btn-edit-snap" class="edit-tool-btn is-active" aria-pressed="true" title="격자 스냅 ON/OFF (Alt 홀드로 일시 해제)">격자 스냅 ON</button>
+        <button type="button" id="btn-edit-reset-floor" class="edit-tool-btn" title="현재 층의 방·가구 배치 초기화">이 층 초기화</button>
+        <button type="button" id="btn-edit-reset-all" class="edit-tool-btn edit-tool-danger" title="로컬 방·가구 전체 기본값 복원">전체 초기화</button>
+        <span class="edit-tool-sep" aria-hidden="true"></span>
+        <span id="edit-save-status" class="edit-save-badge">대기 중</span>
+        <button type="button" id="btn-edit-retry" class="edit-tool-btn" hidden title="저장 재시도">재시도</button>
+        <button type="button" id="btn-edit-done" class="edit-tool-btn edit-tool-primary" title="편집 완료 (관전 모드로 복귀)">완료</button>
+      </div>
+
+      <div id="floor-switcher" class="floor-switcher" role="group" aria-label="층 전환 엘리베이터">
+        <button type="button" class="floor-btn" data-floor="2F" title="2F 독립·별채층 (단축키 3)">
+          <span class="floor-dot"></span>
+          <span class="floor-label">2F 별채</span>
+          <span class="floor-count"></span>
+        </button>
+        <button type="button" class="floor-btn is-active" data-floor="1F" aria-pressed="true" title="1F 메인·스튜디오층 (단축키 2)">
+          <span class="floor-dot"></span>
+          <span class="floor-label">1F 메인</span>
+          <span class="floor-count"></span>
+        </button>
+        <button type="button" class="floor-btn" data-floor="B1" title="B1 기반·설비층 (단축키 1)">
+          <span class="floor-dot"></span>
+          <span class="floor-label">B1 기반</span>
+          <span class="floor-count"></span>
+        </button>
+        <button type="button" class="floor-btn floor-btn-all" data-floor="ALL" title="전체 조감도 보기 (단축키 0)">
+          <span class="floor-dot"></span>
+          <span class="floor-label">전체</span>
+          <span class="floor-count"></span>
+        </button>
+      </div>
+
+      <div id="stage-hint" class="stage-hint">
+        <span>방·허브·엘리베이터 클릭: 상세 보기·층 이동</span>
+        <span aria-hidden="true">·</span>
+        <span>캐릭터 클릭: 세션</span>
+        <span aria-hidden="true">·</span>
+        <span>1/2/3/0: 층 전환</span>
+      </div>
+
+      <div id="zoom-controls" class="zoom-controls" role="group" aria-label="캔버스 줌 컨트롤">
+        <button type="button" id="btn-zoom-out" class="zoom-btn" title="축소">−</button>
+        <button type="button" id="btn-zoom-reset" class="zoom-btn zoom-btn-label" title="100%로 초기화">100%</button>
+        <button type="button" id="btn-zoom-in" class="zoom-btn" title="확대">+</button>
+      </div>
+    </section>
+
+    <aside id="inspector-panel" aria-label="Ecosystem Overview">
+      <!-- web/inspector.js renders here -->
+    </aside>
+  </main>
+
+  <script type="module" src="/web/app.js"></script>
+</body>
+</html>

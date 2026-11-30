@@ -1,0 +1,15 @@
+{
+  "_comment": "Copy to data/village.local.json (gitignored) and edit. Every key is optional. Without the file: ~/AgentWorkspace/projects is used if it exists, otherwise rooms come only from Git repos your agent sessions run in. On first start the server structures the repos once into data/topology.local.json (no AI). Set first_run_agent to \"claude\" or \"codex\" to let that agent CLI refine it once (uses your tokens; sends repo names, file types and README first lines to that provider).",
+  "project_roots": [
+    "~/code",
+    "~/Documents/GitHub"
+  ],
+  "discover_from_sessions": true,
+  "agents": [
+    "claude",
+    "codex",
+    "antigravity"
+  ],
+  "workspace_root": "",
+  "first_run_agent": null
+}
