@@ -5,6 +5,12 @@
   "bearer_token": "",
   "poll_interval_sec": 10,
   "sync_local_status": true,
+  "sync_project_map": true,
+  "muse_notify": {
+    "enabled": false,
+    "thread": "",
+    "max_output_chars": 1500
+  },
   "dispatch": {
     "enabled": false,
     "poll_interval_sec": 5,
@@ -14,6 +20,7 @@
     "allowed_projects": ["Agent visualization"],
     "max_concurrent": 1,
     "timeout_sec": 300,
-    "max_output_chars": 16000
+    "max_output_chars": 16000,
+    "resume_sessions": true
   }
 }

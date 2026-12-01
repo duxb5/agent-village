@@ -74,3 +74,62 @@ class ServerTests(unittest.TestCase):
         response.read()
         conn.close()
         self.assertEqual(response.status, 403)
+
+    def test_muse_task_log_endpoint(self):
+        logs = self.server.muse_dispatcher.run_logs
+        logs.start("task_abc", {"agent": "claude", "project": "alpha", "mode": "read_only"})
+        logs.append("task_abc", "stdout", "first line")
+        logs.append("task_abc", "stderr", "second line")
+        logs.finish("task_abc", {"status": "completed", "exit_code": 0, "summary": "done", "output": "first line"})
+
+        # Normal read
+        status, body = self.request("/api/muse-tasks/task_abc/log")
+        self.assertEqual(status, 200)
+        data = json.loads(body)
+        self.assertTrue(data["exists"])
+        self.assertEqual(data["task_id"], "task_abc")
+        self.assertEqual(len(data["events"]), 2)
+        self.assertEqual(data["next_offset"], 2)
+        self.assertEqual(data["final"]["status"], "completed")
+
+        # Incremental offset read
+        status, body = self.request("/api/muse-tasks/task_abc/log?offset=1")
+        self.assertEqual(status, 200)
+        inc = json.loads(body)
+        self.assertTrue(inc["exists"])
+        self.assertEqual(len(inc["events"]), 1)
+        self.assertEqual(inc["events"][0]["text"], "second line")
+        self.assertEqual(inc["next_offset"], 2)
+
+        # Missing log file -> exists: false + matching task from server.muse_tasks or null
+        self.server.muse_tasks = [{"id": "old_task", "status": "completed", "project": "alpha"}]
+        status, body = self.request("/api/muse-tasks/old_task/log")
+        self.assertEqual(status, 200)
+        missing = json.loads(body)
+        self.assertFalse(missing["exists"])
+        self.assertEqual(missing["task_id"], "old_task")
+        self.assertEqual(missing["task"]["project"], "alpha")
+        self.assertEqual(missing["events"], [])
+        self.assertIsNone(missing["final"])
+        self.assertEqual(missing["next_offset"], 0)
+
+        status, body = self.request("/api/muse-tasks/unknown_task/log")
+        self.assertEqual(status, 200)
+        self.assertIsNone(json.loads(body)["task"])
+
+        # Traversal / invalid task id -> 400
+        for bad_path in (
+            "/api/muse-tasks/../secret/log",
+            "/api/muse-tasks/%2e%2e/log",
+            "/api/muse-tasks/bad.id/log",
+        ):
+            status, _ = self.request(bad_path)
+            self.assertEqual(status, 400, bad_path)
+
+        # Bad Host header -> 403
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=3)
+        conn.request("GET", "/api/muse-tasks/task_abc/log", headers={"Host": "evil.example.com:18090"})
+        response = conn.getresponse()
+        response.read()
+        conn.close()
+        self.assertEqual(response.status, 403)

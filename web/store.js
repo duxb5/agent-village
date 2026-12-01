@@ -42,7 +42,7 @@ export const HUB_META = {
   },
 };
 
-export const FLOOR_ORDER = ["2F", "1F", "B1", "ALL"];
+export const FLOOR_ORDER = ["3F", "2F", "1F", "B1", "ALL"];
 
 export const FLOOR_META = {
   B1: {
@@ -62,6 +62,12 @@ export const FLOOR_META = {
     short: "2F 별채",
     label: "2F 독립·별채층",
     desc: "독립 프로젝트 3실 · 옥상 테라스 정원",
+  },
+  "3F": {
+    id: "3F",
+    short: "3F 로컬",
+    label: "3F 로컬 전용층",
+    desc: "PC마다 다른 프로젝트(집 전용·회사 전용). 이 PC에 폴더가 없으면 반투명",
   },
   ALL: {
     id: "ALL",
@@ -761,6 +767,7 @@ export function createStore() {
       rooms: src.rooms && typeof src.rooms === "object" && !Array.isArray(src.rooms) ? src.rooms : {},
       props: src.props && typeof src.props === "object" && !Array.isArray(src.props) ? src.props : {},
       ...(src.settings && typeof src.settings === "object" && !Array.isArray(src.settings) ? { settings: src.settings } : {}),
+      ...(Array.isArray(src.removedRooms) && src.removedRooms.length ? { removedRooms: src.removedRooms } : {}),
     };
   }
 
@@ -1006,7 +1013,7 @@ export function createStore() {
     const pushUndo = opts.pushUndo !== false;
     const schedule = opts.schedule !== false;
     localLayoutDirty = true;
-    const prev = cloneLayout(state.layout);
+    const prev = cloneLayout(opts.undoLayout || state.layout);
     const next = normalizeLayout(cloneLayout(state.layout));
     mutatorFn(next);
     if (pushUndo) {
@@ -1154,7 +1161,7 @@ export function createStore() {
       }, opts);
     },
     moveRoomToFloor(roomId, floor, opts = {}) {
-      if (!roomId || !["B1", "1F", "2F"].includes(floor)) return;
+      if (!roomId || !["B1", "1F", "2F", "3F"].includes(floor)) return;
       const switchFloor = opts.switchFloor !== false;
       mutateLayout((next) => {
         const cur = resolveBaseRoomSpec(next, roomId);
@@ -1178,7 +1185,7 @@ export function createStore() {
       }, opts);
     },
     autoArrangeFloor(floor = state.activeFloor) {
-      if (!["B1", "1F", "2F"].includes(floor)) return;
+      if (!["B1", "1F", "2F", "3F"].includes(floor)) return;
       mutateLayout((next) => {
         const resolved = resolveAllRooms(state.topology?.projects || [], next, state.topology);
         const floorRooms = resolved?.byFloor?.[floor] || [];
@@ -1318,6 +1325,16 @@ export function createStore() {
         }
       });
     },
+    // Ghost room (folder not on this PC): drop it from the shared layout entirely.
+    removeRoomFromLayout(roomId) {
+      if (!roomId || !Object.hasOwn(state.layout?.rooms || {}, roomId)) return;
+      mutateLayout((next) => {
+        delete next.rooms[roomId];
+        delete next.props[roomId];
+        next.removedRooms = Array.from(new Set([...(next.removedRooms || []), roomId])).sort();
+      });
+      setState({ selectedEditRoomId: null, selectedEditPropUid: null });
+    },
     resetRoomProps(roomId) {
       if (!roomId) return;
       mutateLayout((next) => {
@@ -1329,7 +1346,7 @@ export function createStore() {
       });
     },
     resetFloorLayout(floor) {
-      if (!["B1", "1F", "2F"].includes(floor)) return;
+      if (!["B1", "1F", "2F", "3F"].includes(floor)) return;
       const localIds = getLocalRoomIds();
       mutateLayout((next) => {
         for (const id of localIds) {

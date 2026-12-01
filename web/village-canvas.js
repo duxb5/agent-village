@@ -207,8 +207,18 @@ const FLOOR_LAYOUTS = {
     elevator: {
       ...ELEVATOR_SLOT,
       floor: "2F",
-      upFloor: null,
+      upFloor: "3F",
       downFloor: "1F",
+    },
+  },
+  // 3F: local-only rooms (projects that exist only on some PCs). Rooms come from the shared layout.
+  "3F": {
+    rooms: {},
+    elevator: {
+      ...ELEVATOR_SLOT,
+      floor: "3F",
+      upFloor: null,
+      downFloor: "2F",
     },
   },
 };
@@ -429,6 +439,7 @@ function makeRoomRect(id, x, y, w, h, opts = {}) {
     isLounge: Boolean(opts.isLounge),
     isEntrance: Boolean(opts.isEntrance),
     isHub: Boolean(opts.isHub),
+    isGhost: Boolean(opts.isGhost),
     hubKind: opts.hubKind || "",
     doorSide,
     door: { x: doorX, y: doorY },
@@ -845,6 +856,7 @@ export function mountVillageCanvas(canvasEl, store) {
             makeRoomRect(spec.id, rx, ry, rw, rh, {
               doorSide: spec.doorSide || "top",
               zone: proj?.zone || "standalone",
+              isGhost: Boolean(spec.ghost),
             })
           );
         }
@@ -958,10 +970,11 @@ export function mountVillageCanvas(canvasEl, store) {
           worldH: height,
         };
       } else {
-        // 2F
+        // 2F / 3F
         const midY = py(0.465);
+        const hasTerrace = currentFloor === "2F";
         corridorInfo = {
-          floor: "2F",
+          floor: currentFloor,
           topCorridorY: midY,
           upperMidCorridorY: midY,
           lowerCorridorY: midY,
@@ -977,10 +990,10 @@ export function mountVillageCanvas(canvasEl, store) {
           verticalCorridorsX: [px(0.02), px(0.40), px(0.84)],
           houseRightX: px(0.985),
           houseBottomY: py(0.97),
-          terraceX: px(0.42),
-          terraceY: py(0.53),
-          terraceW: pw(0.55),
-          terraceH: ph(0.41),
+          terraceX: hasTerrace ? px(0.42) : 0,
+          terraceY: hasTerrace ? py(0.53) : 0,
+          terraceW: hasTerrace ? pw(0.55) : 0,
+          terraceH: hasTerrace ? ph(0.41) : 0,
           px,
           py,
           pw,
@@ -2176,6 +2189,34 @@ export function mountVillageCanvas(canvasEl, store) {
         ctx.textBaseline = "middle";
         ctx.fillText("2F 독립·별채층 · STANDALONE ANNEXES", wallLeft + 18, topCorridorY);
         ctx.restore();
+      } else if (currentFloor === "3F") {
+        // 3F attic: local-only rooms. Dashed inner line hints "not every PC has these".
+        drawRoundedRect(ctx, wallLeft, wallTop, wallRight - wallLeft, wallBottom - wallTop, 10);
+        ctx.fillStyle = "rgba(226, 232, 240, 0.28)";
+        ctx.fill();
+        ctx.lineWidth = 6;
+        ctx.strokeStyle = "#6B7280";
+        ctx.stroke();
+        ctx.save();
+        ctx.setLineDash([8, 6]);
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#F1F5F9";
+        ctx.stroke();
+        ctx.restore();
+
+        fillCorridorRect(wallLeft + 6, topCorridorY - band / 2, wallRight - wallLeft - 12, band);
+        ctx.fillStyle = "#E5E7EB";
+        ctx.fillRect(wallLeft + 14, topCorridorY - 2.5, wallRight - wallLeft - 28, 5);
+
+        drawWindowSegment(wallLeft, wallTop + 90, wallLeft, wallTop + 190);
+        drawWindowSegment(wallLeft + 180, wallTop, wallLeft + 310, wallTop);
+
+        ctx.save();
+        ctx.font = "700 10.5px Pretendard, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+        ctx.fillStyle = "rgba(75, 85, 99, 0.85)";
+        ctx.textBaseline = "middle";
+        ctx.fillText("3F 로컬 전용층 · LOCAL-ONLY (이 PC에 없는 방은 반투명)", wallLeft + 18, topCorridorY);
+        ctx.restore();
       }
       return;
     }
@@ -3224,7 +3265,10 @@ export function mountVillageCanvas(canvasEl, store) {
     const isSelected = state.selectedProjectId === rect.id;
 
     ctx.save();
-    if (filtering && !matched) {
+    if (rect.isGhost) {
+      // Project folder is not on this PC (shared layout from another PC): faint, no ports.
+      ctx.globalAlpha = 0.35;
+    } else if (filtering && !matched) {
       ctx.globalAlpha = 0.3;
     }
 
@@ -3310,7 +3354,14 @@ export function mountVillageCanvas(canvasEl, store) {
       ctx.fillText(hint, rect.x + rect.w - hw - 10, titleY);
     }
 
-    if (!rect.isLounge && !rect.isEntrance) {
+    if (rect.isGhost) {
+      ctx.globalAlpha = 0.85;
+      ctx.font = "600 10px Pretendard, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+      ctx.fillStyle = "#57534E";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("이 PC에 없음", rect.x + rect.w / 2, rect.y + rect.h / 2 + 8);
+    } else if (!rect.isLounge && !rect.isEntrance) {
       drawPorts(rect, isSelected ? "#1C1917" : "#9C8E7B");
     }
 
@@ -3725,6 +3776,7 @@ export function mountVillageCanvas(canvasEl, store) {
     }
 
     for (const room of roomRects.values()) {
+      if (room.isGhost) continue;
       if (x >= room.x && x <= room.x + room.w && y >= room.y && y <= room.y + room.h) {
         return { type: "room", room };
       }

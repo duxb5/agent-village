@@ -456,9 +456,9 @@ export function mountRelationsOverlay(svgEl, store, canvasApi) {
     if (activeFloor === "ALL" || !stairsRects || stairsRects.size === 0) return null;
     if (stairsRects.has("elevator")) return stairsRects.get("elevator");
     if (activeFloor === "B1") return stairsRects.get("stairs:B1->1F") || null;
-    if (activeFloor === "2F") return stairsRects.get("stairs:2F->1F") || null;
+    if (activeFloor === "2F" || activeFloor === "3F") return stairsRects.get("stairs:2F->1F") || null;
     if (targetFloor === "B1") return stairsRects.get("stairs:1F->B1") || null;
-    if (targetFloor === "2F") return stairsRects.get("stairs:1F->2F") || null;
+    if (targetFloor === "2F" || targetFloor === "3F") return stairsRects.get("stairs:1F->2F") || null;
     return null;
   }
 
@@ -473,7 +473,8 @@ export function mountRelationsOverlay(svgEl, store, canvasApi) {
     const corridorInfo = canvasApi.getCorridorInfo();
     const passages = canvasApi.getInternalPassages ? canvasApi.getInternalPassages() : [];
 
-    const allNodes = new Map([...roomRects.entries(), ...hubRects.entries()]);
+    // Ghost rooms (folder not on this PC) get no relation lines.
+    const allNodes = new Map([...[...roomRects.entries()].filter(([, r]) => !r.isGhost), ...hubRects.entries()]);
     if (allNodes.size === 0) return;
 
     const layers = state.layers || {};

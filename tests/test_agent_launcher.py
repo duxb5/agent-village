@@ -7,11 +7,30 @@ from unittest import mock
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from backend.agent_launcher import open_or_focus_agent, select_best_window, validate_agent
+from backend.agent_launcher import _launch_app, open_or_focus_agent, select_best_window, validate_agent
 from server import create_server
 
 
 class AgentLauncherUnitTests(unittest.TestCase):
+    def test_codex_prefers_desktop_over_terminal(self):
+        windows = [(1, "WindowsTerminal.exe", "codex - project"),
+                   (2, "codex-desktop.exe", "ChatGPT")]
+        self.assertEqual(select_best_window(windows, "codex", "project")[0], 2)
+        self.assertIsNone(select_best_window(windows[:1], "codex", "project"))
+
+    def test_windows_codex_launches_packaged_app_not_cli(self):
+        with (mock.patch("backend.agent_launcher.sys.platform", "win32"),
+              mock.patch("backend.agent_launcher._find_windows_gui_exe", return_value=None),
+              mock.patch("backend.agent_launcher.subprocess.run") as run,
+              mock.patch("backend.agent_launcher._spawn_detached") as spawn):
+            run.return_value.returncode = 0
+            self.assertTrue(_launch_app("codex")["ok"])
+            self.assertEqual(spawn.call_args.args[0], ["explorer.exe", r"shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!App"])
+            spawn.reset_mock()
+            run.return_value.returncode = 1
+            self.assertFalse(_launch_app("codex")["ok"])
+            spawn.assert_not_called()
+
     def test_validate_agent_allowlist(self):
         for name in ("claude", "Codex", "  ANTIGRAVITY ", "muse"):
             self.assertIn(validate_agent(name), {"claude", "codex", "antigravity", "muse"})
@@ -56,7 +75,47 @@ class AgentLauncherUnitTests(unittest.TestCase):
         ):
             res = open_or_focus_agent("muse", "Lounge", Path("."))
             self.assertEqual(res["action"], "launched")
-            m_launch.assert_called_once()
+        m_launch.assert_called_once()
+
+    def test_linux_cli_launch_uses_terminal_or_fails_explicitly(self):
+        with (
+            mock.patch("backend.agent_launcher.sys.platform", "linux"),
+            mock.patch("backend.agent_launcher.shutil.which", side_effect=lambda n: "/usr/bin/claude" if n == "claude" else ("/usr/bin/xterm" if n == "xterm" else None)),
+            mock.patch("backend.agent_launcher._spawn_detached") as m_spawn,
+        ):
+            res = _launch_app("claude", Path("."))
+            self.assertTrue(res["ok"])
+            m_spawn.assert_called_once()
+            self.assertEqual(m_spawn.call_args[0][0], ["/usr/bin/xterm", "-e", "/usr/bin/claude"])
+
+        with (
+            mock.patch("backend.agent_launcher.sys.platform", "linux"),
+            mock.patch("backend.agent_launcher.shutil.which", side_effect=lambda n: "/usr/bin/claude" if n == "claude" else None),
+            mock.patch("backend.agent_launcher._spawn_detached") as m_spawn,
+        ):
+            res = _launch_app("claude", Path("."))
+            self.assertFalse(res["ok"])
+            m_spawn.assert_not_called()
+
+    def test_linux_ptyxis_uses_double_dash_and_codex_prefers_chatgpt_gui(self):
+        with (
+            mock.patch("backend.agent_launcher.sys.platform", "linux"),
+            mock.patch("backend.agent_launcher.shutil.which", side_effect=lambda n: "/usr/bin/claude" if n == "claude" else ("/usr/bin/ptyxis" if n == "ptyxis" else None)),
+            mock.patch("backend.agent_launcher._spawn_detached") as m_spawn,
+        ):
+            res = _launch_app("claude", Path("."))
+            self.assertTrue(res["ok"])
+            self.assertEqual(m_spawn.call_args[0][0], ["/usr/bin/ptyxis", "--new-window", "-d", ".", "--", "/usr/bin/claude"])
+
+        with (
+            mock.patch("backend.agent_launcher.sys.platform", "linux"),
+            mock.patch("backend.agent_launcher.shutil.which", side_effect=lambda n: "/usr/bin/chatgpt" if n == "chatgpt" else None),
+            mock.patch("backend.agent_launcher._spawn_detached") as m_spawn,
+        ):
+            res = _launch_app("codex", Path("."))
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["target"], "chatgpt")
+            m_spawn.assert_called_once_with(["/usr/bin/chatgpt"], cwd=Path("."))
 
 
 class OpenAgentApiTests(unittest.TestCase):
@@ -73,9 +132,12 @@ class OpenAgentApiTests(unittest.TestCase):
             local_topology_path=tmp / "topology.local.json",
         )
         self.server.topology = {
-            "projects": [{"id": "DemoProj", "name": "DemoProj", "path": str(Path.cwd())}],
+            "projects": [{"id": "DemoProj", "name": "DemoProj"}],
             "hubs": [],
         }
+        self.demo_repo = tmp / "DemoProj"
+        self.demo_repo.mkdir()
+        self.server._repos = lambda: {"DemoProj": self.demo_repo}
         self.calls = []
 
         def fake_open(agent, project_name, project_path):
@@ -109,7 +171,7 @@ class OpenAgentApiTests(unittest.TestCase):
         self.assertEqual(data["action"], "focused")
         self.assertEqual(self.calls[0][0], "antigravity")
         self.assertEqual(self.calls[0][1], "DemoProj")
-        self.assertEqual(self.calls[0][2], Path.cwd())
+        self.assertEqual(self.calls[0][2], self.demo_repo)
 
     def test_post_open_agent_rejects_bad_agent_origin_and_content_type(self):
         with self.assertRaises(HTTPError) as ctx:

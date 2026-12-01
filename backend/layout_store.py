@@ -16,7 +16,7 @@ MIN_ROOM_CELLS = 3
 MAX_LAYOUT_BYTES = 512 * 1024
 MAX_ID_LENGTH = 200
 MAX_PROPS_PER_ROOM = 400
-FLOORS = ("B1", "1F", "2F")
+FLOORS = ("B1", "1F", "2F", "3F")
 DOOR_SIDES = ("top", "bottom", "left", "right")
 CHAR_SCALE_RANGE = (1.0, 2.0)  # editor slider: 1 = default Dororong size, up to 2x
 EMPTY_LAYOUT = {"version": 1, "grid": {"cols": GRID_COLS, "rows": GRID_ROWS}, "rooms": {}, "props": {}}
@@ -37,6 +37,9 @@ def _number(value, where):
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
         raise ValueError(f"{where} must be a finite number")
     return value
+
+
+MAX_REMOVED_ROOMS = 500
 
 
 def _room_id(key, where):
@@ -140,6 +143,14 @@ def validate_layout(payload: dict, allowed_props: set[str]) -> dict:
             clean_settings["charScale"] = round(float(scale), 3)
         if clean_settings:
             clean["settings"] = clean_settings
+    # Rooms deliberately removed from the shared layout, so a cross-PC merge does not bring them back.
+    removed = payload.get("removedRooms")
+    if removed is not None:
+        if not isinstance(removed, list) or len(removed) > MAX_REMOVED_ROOMS:
+            raise ValueError(f"removedRooms must be an array of at most {MAX_REMOVED_ROOMS} ids")
+        clean_removed = sorted({_room_id(x, "removedRooms") for x in removed} - set(clean_rooms))
+        if clean_removed:
+            clean["removedRooms"] = clean_removed
     return clean
 
 

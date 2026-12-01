@@ -16,7 +16,7 @@ MUSE_URL = "https://muse.ai"
 _WIN_PROCESS_NAMES: dict[str, tuple[str, ...]] = {
     "antigravity": ("antigravity.exe", "agy.exe"),
     "claude": ("claude.exe",),
-    "codex": ("codex.exe",),
+    "codex": ("codex-desktop.exe",),
     "muse": (),
 }
 _TITLE_KEYWORDS: dict[str, tuple[str, ...]] = {
@@ -60,6 +60,8 @@ def select_best_window(
         title_l = (title or "").lower()
         proc_l = (proc_name or "").lower()
         if not title_l or any(skip in title_l for skip in _IGNORE_TITLE_SUBSTRINGS):
+            continue
+        if agent == "codex" and proc_l and proc_l not in proc_targets:
             continue
 
         score = 0
@@ -126,6 +128,11 @@ def _enum_windows_win32() -> list[tuple[int, str, str]]:
                     size = wintypes.DWORD(len(pbuf))
                     if kernel32.QueryFullProcessImageNameW(handle, 0, pbuf, ctypes.byref(size)):
                         proc_name = Path(pbuf.value).name
+                        exe = pbuf.value.replace("/", "\\").lower()
+                        if ("\\windowsapps\\openai.codex_" in exe and exe.endswith("\\app\\chatgpt.exe")) or (
+                            exe.endswith("\\programs\\codex\\codex.exe")
+                        ):
+                            proc_name = "codex-desktop.exe"
                 finally:
                     kernel32.CloseHandle(handle)
         results.append((int(hwnd), proc_name, title))
@@ -274,6 +281,17 @@ def _launch_app(agent: str, project_path: Path | None = None) -> dict:
             _spawn_detached(argv, cwd=cwd)
             return {"ok": True, "action": "launched", "agent": agent, "target": gui_exe.name}
 
+        if agent == "codex":
+            result = subprocess.run(
+                ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                 "if (Get-AppxPackage -Name OpenAI.Codex) { exit 0 } else { exit 1 }"],
+                capture_output=True, check=False,
+            )
+            if result.returncode == 0:
+                _spawn_detached(["explorer.exe", r"shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!App"])
+                return {"ok": True, "action": "launched", "agent": agent, "target": "Codex desktop"}
+            return {"ok": False, "error": "Codex 데스크톱 앱을 찾지 못했습니다."}
+
         cli_names = {"antigravity": ("antigravity", "agy"), "claude": ("claude",), "codex": ("codex",)}
         cli_path = next((shutil.which(name) for name in cli_names[agent] if shutil.which(name)), None)
         if cli_path:
@@ -298,11 +316,46 @@ def _launch_app(agent: str, project_path: Path | None = None) -> dict:
                 return {"ok": True, "action": "launched", "agent": agent, "target": app_name}
         return {"ok": False, "error": f"{agent} 앱을 찾지 못했습니다."}
 
-    cli = shutil.which(agent if agent != "antigravity" else "agy")
-    if cli:
-        _spawn_detached([cli], cwd=cwd)
+    if agent == "codex":
+        codex_gui = shutil.which("chatgpt")
+        if codex_gui:
+            _spawn_detached([codex_gui], cwd=cwd)
+            return {"ok": True, "action": "launched", "agent": agent, "target": Path(codex_gui).name}
+
+    cli_names = {"antigravity": ("antigravity", "agy"), "claude": ("claude",), "codex": ("codex",)}
+    cli = next((shutil.which(name) for name in cli_names[agent] if shutil.which(name)), None)
+    if not cli:
+        return {"ok": False, "error": f"{agent} 실행 파일을 찾지 못했습니다."}
+    if agent == "antigravity" and Path(cli).name == "antigravity":
+        argv = [cli, str(cwd)] if cwd else [cli]
+        _spawn_detached(argv, cwd=cwd)
         return {"ok": True, "action": "launched", "agent": agent, "target": Path(cli).name}
-    return {"ok": False, "error": f"{agent} 실행 파일을 찾지 못했습니다."}
+    term_argv = _linux_terminal_argv(cli, cwd)
+    if not term_argv:
+        return {"ok": False, "error": "Linux 터미널 에뮬레이터를 찾지 못했습니다."}
+    _spawn_detached(term_argv, cwd=cwd)
+    return {"ok": True, "action": "launched", "agent": agent, "target": Path(cli).name}
+
+
+def _linux_terminal_argv(cli: str, cwd: Path | None = None) -> list[str] | None:
+    """Build argv to launch an interactive CLI inside an available Linux terminal emulator."""
+    candidates: list[tuple[str, list[str]]] = [
+        ("ptyxis", ["--new-window"] + (["-d", str(cwd)] if cwd else []) + ["--", cli]),
+        ("gnome-terminal", (["--working-directory", str(cwd)] if cwd else []) + ["--", cli]),
+        ("konsole", (["--workdir", str(cwd)] if cwd else []) + ["-e", cli]),
+        ("xfce4-terminal", (["--working-directory", str(cwd)] if cwd else []) + ["-e", cli]),
+        ("alacritty", (["--working-directory", str(cwd)] if cwd else []) + ["-e", cli]),
+        ("kitty", (["--directory", str(cwd)] if cwd else []) + [cli]),
+        ("x-terminal-emulator", ["-e", cli]),
+        ("xterm", ["-e", cli]),
+    ]
+    for name, args in candidates:
+        exe = shutil.which(name)
+        if exe:
+            if name == "x-terminal-emulator" and Path(exe).resolve().name == "ptyxis":
+                return [exe, "--new-window", *(["-d", str(cwd)] if cwd else []), "--", cli]
+            return [exe, *args]
+    return None
 
 
 def open_or_focus_agent(

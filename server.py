@@ -27,7 +27,7 @@ from backend.layout_store import (
     validate_layout,
     write_layout_atomic,
 )
-from backend.muse_dispatcher import MuseDispatcher
+from backend.muse_dispatcher import MuseDispatcher, is_safe_task_id
 from backend.muse_poller import MusePoller, build_muse_agent_links
 from backend.scanner import _json, list_repos, scan_workspace
 from backend.structure import add_discovered, ensure_local_topology, refine_with_agent, write_local_topology
@@ -62,6 +62,7 @@ class VillageServer(ThreadingHTTPServer):
             # Inside the owner's workspace, only configured project roots hold rooms; other repos are tooling.
             self.watcher.discover_ignore_under = [os.path.normcase(str(self.workspace_root))]
         self.muse_config_path = Path(muse_config_path or self.project_root / "data/muse-bridge.local.json")
+        self._muse_enabled_cache = (None, False)
         self.muse = MusePoller(self.muse_config_path)
         self.muse_dispatcher = MuseDispatcher(self.muse_config_path, self.workspace_root or self.project_root)
         self.muse_sessions = {}
@@ -93,17 +94,29 @@ class VillageServer(ThreadingHTTPServer):
     def _agent_structure_pass(self):
         """Opt-in (first_run_agent): let the user's agent CLI refine the first-run plan once."""
         try:
-            plan = _json(self.local_topology_path)
-            refined = refine_with_agent(plan, self._repos(), self.first_run_agent) if plan else plan
+            with self.lock:
+                plan = _json(self.local_topology_path)
+                repos = self._repos()
+            refined = refine_with_agent(plan, repos, self.first_run_agent) if plan else plan
             if not refined:
                 return
-            refined["agent_tried"] = True
-            write_local_topology(self.local_topology_path, refined)
             with self.lock:
+                # Re-read the latest file inside the lock so repos discovered while the CLI ran are preserved.
+                latest = _json(self.local_topology_path) or {}
+                merged = dict(latest)
+                latest_projects = dict(latest.get("projects") or {})
+                for name, meta in (refined.get("projects") or {}).items():
+                    if isinstance(meta, dict):
+                        base = dict(latest_projects.get(name) or {})
+                        base.update(meta)
+                        latest_projects[name] = base
+                merged["projects"] = latest_projects
+                merged["agent_tried"] = True
+                write_local_topology(self.local_topology_path, merged)
                 self.topology = self.scan()
                 self._publish({"event": "topology", "generated_at": self.topology["generated_at"]})
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[agent-village] first-run structure pass error: {exc}", file=sys.stderr)
 
     def snapshot(self):
         snapshot = self.watcher.get_snapshot()
@@ -123,7 +136,15 @@ class VillageServer(ThreadingHTTPServer):
         present = [agent for agent, paths in self.watcher.sources.items() if any(Path(p).exists() for p in paths)]
         if "codex" not in present and "codex" in self.watcher.sources and self.watcher.codex_db_path.is_file():
             present.append("codex")
-        if _json(self.muse_config_path).get("enabled"):
+        try:
+            mtime = self.muse_config_path.stat().st_mtime_ns
+        except OSError:
+            mtime = None
+        cached_mtime, muse_enabled = self._muse_enabled_cache
+        if mtime != cached_mtime:
+            muse_enabled = bool(_json(self.muse_config_path).get("enabled")) if mtime is not None else False
+            self._muse_enabled_cache = (mtime, muse_enabled)
+        if muse_enabled:
             present.append("muse")
         order = ["claude", "codex", "antigravity", "muse"]
         return sorted(set(present), key=lambda a: order.index(a) if a in order else len(order))
@@ -169,6 +190,7 @@ class VillageServer(ThreadingHTTPServer):
                     with self.lock:
                         local_sessions = list(self.watcher.get_snapshot()["sessions"])
                     self.muse.push_local_snapshot(local_sessions, workspace_root=self.workspace_root)
+                    self.muse.push_project_map(self.workspace_root)
                     muse_data = self.muse.poll_snapshot()
                     sessions = muse_data["sessions"]
                     tasks = muse_data["tasks"]
@@ -191,13 +213,18 @@ class VillageServer(ThreadingHTTPServer):
                 if now_mono >= next_dispatch:
                     self.muse_dispatcher.tick_async()
                     next_dispatch = now_mono + max(2.0, float(getattr(self.muse_dispatcher, "poll_interval_sec", 5)))
-            except Exception:
-                pass
+            except Exception as exc:
+                print(f"[agent-village] poll loop error: {exc}", file=sys.stderr)
             self.stop_event.wait(1.5)
 
     def server_close(self):
         self.stop_event.set()
         super().server_close()
+
+
+# Oversized bodies up to this size are read and dropped before the 413 reply.
+MAX_DRAIN_BYTES = 4 * 1024 * 1024
+DRAIN_TIMEOUT_SEC = 5
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -233,7 +260,12 @@ class Handler(BaseHTTPRequestHandler):
         path = unquote(url.path)
         if path == "/api/health":
             # Lets village.py tell this app apart from anything else on the port (and stop only us).
-            self._json({"app": "agent-village", "port": self.server.server_address[1], "pid": os.getpid()})
+            self._json({
+                "app": "agent-village",
+                "port": self.server.server_address[1],
+                "pid": os.getpid(),
+                "active_tasks": self.server.muse_dispatcher.active_tasks(),
+            })
             return
         if path == "/api/casts":
             # Which per-agent character sheets exist on this PC (they are local-only), so the UI asks
@@ -264,6 +296,35 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.lock:
                 payload = read_layout(self.server.layout_path)
             self._json(payload)
+        elif path.startswith("/api/muse-tasks/") and path.endswith("/log"):
+            task_id = path[len("/api/muse-tasks/") : -len("/log")]
+            if not is_safe_task_id(task_id):
+                self._json({"ok": False, "error": "Invalid task_id"}, 400)
+                return
+            raw_offset = parse_qs(url.query).get("offset", ["0"])[0]
+            try:
+                offset = max(0, int(raw_offset))
+            except ValueError:
+                offset = 0
+            data = self.server.muse_dispatcher.run_logs.read(task_id, offset=offset)
+            if data is None:
+                with self.server.lock:
+                    task_item = next(
+                        (t for t in self.server.muse_tasks if str(t.get("id") or "") == task_id),
+                        None,
+                    )
+                self._json(
+                    {
+                        "exists": False,
+                        "task_id": task_id,
+                        "task": task_item,
+                        "events": [],
+                        "final": None,
+                        "next_offset": 0,
+                    }
+                )
+            else:
+                self._json({"exists": True, **data})
         else:
             self._static(path)
 
@@ -271,6 +332,22 @@ class Handler(BaseHTTPRequestHandler):
         # The request body may be unread; never reuse this connection.
         self.close_connection = True
         self._json({"ok": False, "error": message}, status)
+
+    def _reject_oversize(self, length, message):
+        # Read (and drop) a moderately oversized body first. Closing the socket while the
+        # client is still sending makes it see a connection reset instead of the 413.
+        if length <= MAX_DRAIN_BYTES:
+            try:
+                self.connection.settimeout(DRAIN_TIMEOUT_SEC)
+                remaining = length
+                while remaining > 0:
+                    chunk = self.rfile.read(min(65536, remaining))
+                    if not chunk:
+                        break
+                    remaining -= len(chunk)
+            except OSError:
+                pass
+        self._reject(413, message)
 
     def do_POST(self):
         if not self._allowed_host():
@@ -299,7 +376,7 @@ class Handler(BaseHTTPRequestHandler):
             self._reject(400, "Invalid Content-Length")
             return
         if length > MAX_OPEN_AGENT_BYTES:
-            self._reject(413, f"Body exceeds {MAX_OPEN_AGENT_BYTES} bytes")
+            self._reject_oversize(length, f"Body exceeds {MAX_OPEN_AGENT_BYTES} bytes")
             return
         body = self.rfile.read(length)
         try:
@@ -316,12 +393,18 @@ class Handler(BaseHTTPRequestHandler):
         if project_name:
             with self.server.lock:
                 projects = (self.server.topology or {}).get("projects") or []
-            for p in projects:
-                if p.get("id") == project_name or p.get("name") == project_name:
-                    raw_p = p.get("path")
-                    if isinstance(raw_p, str) and raw_p:
-                        project_path = Path(raw_p)
-                    break
+                repos = self.server._repos()
+            if project_name in repos:
+                project_path = Path(repos[project_name])
+            else:
+                for p in projects:
+                    if p.get("id") == project_name or p.get("name") == project_name:
+                        raw_p = p.get("path")
+                        if isinstance(raw_p, str) and raw_p:
+                            project_path = Path(raw_p)
+                        elif p.get("name") in repos:
+                            project_path = Path(repos[p["name"]])
+                        break
         if project_path is None:
             project_path = self.server.workspace_root or self.server.project_root
         launcher = getattr(self.server, "open_agent_fn", open_or_focus_agent)
@@ -362,7 +445,7 @@ class Handler(BaseHTTPRequestHandler):
             self._reject(400, "Invalid Content-Length")
             return
         if length > MAX_LAYOUT_BYTES:
-            self._reject(413, f"Layout exceeds {MAX_LAYOUT_BYTES} bytes")
+            self._reject_oversize(length, f"Layout exceeds {MAX_LAYOUT_BYTES} bytes")
             return
         body = self.rfile.read(length)
         try:

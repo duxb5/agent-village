@@ -159,7 +159,7 @@ def scan_workspace(workspace_root: Path | None, overrides_path: Path, agy_mcp_pa
         tier = extra.get("size_tier", (score + 2) // 3)
         project["size_tier"] = max(1, min(5, tier if isinstance(tier, int) else 1))
         project["zone"] = extra.get("zone", {"web": "knowledge_core", "hardware": "studio", "audio": "studio", "knowledge": "knowledge_core"}.get(project["theme"], "utility"))
-        if extra.get("floor") in ("B1", "1F", "2F"):
+        if extra.get("floor") in ("B1", "1F", "2F", "3F"):
             project["floor"] = extra["floor"]
         projects.append(project)
     relations = list(overrides.get("relations", []))
@@ -184,4 +184,4 @@ def scan_workspace(workspace_root: Path | None, overrides_path: Path, agy_mcp_pa
             items = sorted(set(left[key]) & set(right[key]))
             if items:
                 shared_links.append({"from": left["id"], "to": right["id"], "type": kind, "items": items, "label": label + ": " + ", ".join(items)})
-    return {"generated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"), "workspace_root": workspace_root.name if workspace_root else "", "mcps": mcps, "projects": projects, "relations": _unique(relations), "hubs": hubs, "hub_links": hub_links, "shared_links": shared_links}
+    return {"generated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"), "workspace_root": workspace_root.name if workspace_root else "", "mcps": mcps, "projects": projects, "hidden": sorted(excluded), "relations": _unique(relations), "hubs": hubs, "hub_links": hub_links, "shared_links": shared_links}

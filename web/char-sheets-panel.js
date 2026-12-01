@@ -1,6 +1,14 @@
 // Dororong character sprite sheet & frame-by-frame inspector for Edit Mode.
 
 const CAST_DIR = "/assets/sprites/dororong";
+const CAST_VERSION = "5";
+const availableCasts = fetch("/api/casts", { cache: "no-store" })
+  .then((res) => {
+    if (!res.ok) throw new Error("cast list unavailable");
+    return res.json();
+  })
+  .then((data) => Array.isArray(data.agents) ? data.agents : null)
+  .catch(() => null);
 const BASE_SHEET_URL = "/assets/sprites/dororong/spritesheet_motions.png?v=motions-192-v4";
 
 const AGENT_TABS = [
@@ -106,8 +114,11 @@ function loadSheet(agentId, onReady) {
     return entry;
   }
 
-  fetch(`${CAST_DIR}/agent_${agentId}.local.json?v=3`, { cache: "no-store" })
-    .then((res) => (res.ok ? res.json() : null))
+  availableCasts.then((agents) => {
+    if (agents && !agents.includes(agentId)) return null;
+    return fetch(`${CAST_DIR}/agent_${agentId}.local.json?v=${CAST_VERSION}`, { cache: "no-store" });
+  })
+    .then((res) => (res?.ok ? res.json() : null))
     .then((manifest) => {
       if (!manifest?.rows) {
         entry.status = "missing";
@@ -137,7 +148,7 @@ function loadSheet(agentId, onReady) {
         entry.status = "missing";
         finish();
       };
-      img.src = `${CAST_DIR}/agent_${agentId}.local.png?v=3`;
+      img.src = `${CAST_DIR}/agent_${agentId}.local.png?v=${CAST_VERSION}`;
     })
     .catch(() => {
       entry.status = "missing";

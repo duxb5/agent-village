@@ -1,22 +1,19 @@
 .claude/settings.local.json
 data/*.local.json
+# Personal room layout, relation notes and character sheets ARE tracked here (private repo);
+# scripts/export_release.py leaves them out of the public release (release-exclude.txt).
 __pycache__/
 *.pyc
 .pytest_cache/
 workers/muse-bridge/node_modules/
 workers/muse-bridge/.wrangler/
 workers/muse-bridge/.dev.vars
-# Third-party character art: keep legacy/scratch local files ignored,
-# while tracking the 4 active per-agent sheets in this private personal repo
-# (excluded from friend releases by release-exclude.txt).
-assets/sprites/**/*.local.png
-assets/sprites/**/*.local.json
-!assets/sprites/dororong/agent_*.local.png
-!assets/sprites/dororong/agent_*.local.json
 data/*.local.log
+data/muse-runs/
 
 # Owner-only files left out of the release; keep yours local too
 assets/sprites/**/*.local.png
 assets/sprites/**/*.local.json
 data/layout.json
 data/topology.overrides.json
+data/muse-runs/

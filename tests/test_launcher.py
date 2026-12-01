@@ -113,6 +113,42 @@ class StartStopTests(unittest.TestCase):
         saved = json.loads(state.read_text(encoding="utf-8"))
         self.assertEqual(saved["pid"], 22222)
 
+    def test_stop_blocks_when_muse_tasks_are_running_unless_forced(self):
+        from unittest import mock
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        state = Path(tmp.name) / "village.run.local.json"
+        port = _free_port()
+        state.write_text(json.dumps({"pid": 33333, "port": port}), encoding="utf-8")
+        active_info = {
+            "app": "agent-village",
+            "port": port,
+            "pid": 33333,
+            "active_tasks": [{"id": "task_01", "agent": "codex", "project": "nest-hub"}],
+        }
+
+        with (
+            mock.patch.object(village, "health", return_value=active_info),
+            mock.patch.object(village.os, "kill") as kill_mock,
+        ):
+            blocked = village.stop(state_path=state)
+            self.assertFalse(blocked["stopped"])
+            self.assertTrue(blocked["blocked"])
+            self.assertIn("task_01", blocked["reason"])
+            kill_mock.assert_not_called()
+            self.assertTrue(state.exists())
+
+        health_seq = [active_info, None, None]
+        with (
+            mock.patch.object(village, "health", side_effect=lambda p, timeout=0.8: health_seq.pop(0) if health_seq else None),
+            mock.patch.object(village.os, "kill") as kill_mock,
+        ):
+            forced = village.stop(state_path=state, force=True)
+            self.assertTrue(forced["stopped"])
+            kill_mock.assert_called_once()
+            self.assertFalse(state.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

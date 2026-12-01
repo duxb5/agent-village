@@ -14,6 +14,7 @@ import {
   arrangeFloorGrid,
   getEffectiveRoomFloor,
   resolveAllRooms,
+  ghostRoomIds,
   resolveRoomProps,
 } from "../web/default-layout.js";
 
@@ -385,6 +386,18 @@ test("arrangeFloorGrid snaps every room to 0.5 grid without overlap or elevator 
   }
 });
 
+test("arrangeFloorGrid keeps rooms at least 3 by 3 or leaves the floor unchanged", () => {
+  const shared = [
+    { id: "Entrance", kind: "entrance", floor: "1F" },
+    { id: "Lounge", kind: "lounge", floor: "1F" },
+  ];
+  const projects = Array.from({ length: 9 }, (_, i) => ({ id: `project-${i}`, kind: "project", floor: "1F" }));
+  const result = arrangeFloorGrid([...shared, ...projects]);
+  assert.equal(Object.keys(result).length, 11);
+  for (const room of Object.values(result)) assert.ok(room.gw >= 3 && room.gh >= 3);
+  assert.deepEqual(arrangeFloorGrid([...shared, ...projects, ...projects.map((p) => ({ ...p, id: `${p.id}-extra` }))]), {});
+});
+
 test("arrangeFloorGrid allocates wider rooms to higher size_tier projects", () => {
   const rooms = [
     { id: "Lounge", kind: "lounge", floor: "1F", gx: 4.5, gy: 0.5, gw: 14, gh: 5.5 },
@@ -414,4 +427,27 @@ test("arrangeFloorGrid allocates wider rooms to higher size_tier projects", () =
   );
   assert.ok(twoF.small.gw <= 7.5, `lone Lv.1 room capped (${twoF.small.gw})`);
   assert.ok(twoF.big.gw > twoF.mid.gw, `2F Lv.5 (${twoF.big.gw}) > Lv.3 (${twoF.mid.gw})`);
+});
+
+test("AV-45: layout rooms whose folder is missing here become ghost rooms (aliases and hidden excluded)", () => {
+  const custom = {
+    rooms: {
+      wine: { floor: "3F", gx: 0.5, gy: 7, gw: 6, gh: 4, doorSide: "top" },
+      "work-only": { floor: "3F", gx: 7, gy: 7, gw: 6, gh: 4, doorSide: "top" },
+      "Agent visualization": { floor: "1F", gx: 0.5, gy: 7, gw: 6, gh: 4, doorSide: "top" },
+      "hidden-here": { floor: "2F", gx: 0.5, gy: 7, gw: 6, gh: 4, doorSide: "top" },
+    },
+  };
+  const projects = [{ id: "wine" }, { id: "agent-visualization" }];
+  const topology = { projects, hidden: ["hidden-here"] };
+  assert.deepEqual(ghostRoomIds(projects, custom, topology), ["work-only"]);
+  const { byId, byFloor } = resolveAllRooms(projects, custom, topology);
+  assert.equal(byId.get("work-only").ghost, true);
+  assert.equal(byId.get("work-only").floor, "3F");
+  assert.ok(!byId.get("wine").ghost);
+  assert.ok(!byId.has("Agent visualization"));
+  assert.ok(!byId.has("hidden-here"));
+  assert.ok(byFloor["3F"].some((r) => r.id === "wine"));
+  // No topology (e.g. demo): other-PC keys stay ignored.
+  assert.deepEqual(ghostRoomIds(projects, custom, null), []);
 });

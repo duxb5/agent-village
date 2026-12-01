@@ -1,5 +1,6 @@
 import { AGENT_META, AGENT_TYPES, FLOOR_META, HUB_META, ZONE_META, getRoomFloor, inferProjectSizeTier, inferProjectZone } from "./store.js";
 import { createEditorPanel } from "./editor-panel.js";
+import { parseCodexLogEvent } from "./muse-log-format.js";
 
 function esc(value) {
   return String(value ?? "")
@@ -15,6 +16,97 @@ function formatTime(isoStr) {
   const d = new Date(isoStr);
   if (Number.isNaN(d.getTime())) return esc(isoStr);
   return d.toLocaleTimeString("ko-KR", { hour12: false });
+}
+
+const MUSE_TASK_STORAGE_KEY = "agentVillage.selectedMuseTaskId";
+const MUSE_ACTIVE_STATUSES = new Set(["pending", "claimed", "running"]);
+
+function readStoredMuseTaskId() {
+  try {
+    return sessionStorage.getItem(MUSE_TASK_STORAGE_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+function writeStoredMuseTaskId(taskId) {
+  try {
+    if (taskId) {
+      sessionStorage.setItem(MUSE_TASK_STORAGE_KEY, taskId);
+    } else {
+      sessionStorage.removeItem(MUSE_TASK_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage quota/privacy errors
+  }
+}
+
+function museTaskBadgeClass(status) {
+  if (status === "completed") return "state-idle";
+  if (status === "running" || status === "claimed") return "state-building";
+  if (status === "failed" || status === "rejected") return "state-error";
+  return "state-waiting";
+}
+
+function renderMuseTaskDetailShell(session, task, taskId) {
+  const status = task?.status || "pending";
+  const agentKey = task?.target_agent || "";
+  const targetMeta = AGENT_META[agentKey] || { label: agentKey || "agent", color: "#78716C" };
+  const project = task?.project || "—";
+  const lastTs = task?.updated_at || task?.created_at || "";
+
+  return `
+    <div class="inspector-header muse-detail-header">
+      <div class="inspector-title-wrap">
+        <div class="inspector-kicker">
+          <button type="button" class="icon-btn muse-back-btn" data-close-muse-task="1">← 목록으로</button>
+          <span>Muse 실행 기록</span>
+        </div>
+        <h2 class="inspector-title muse-detail-title" data-muse-detail-project>${esc(project)}</h2>
+        <div class="muse-detail-meta">
+          <span class="state-badge ${museTaskBadgeClass(status)}" data-muse-detail-status>${esc(status)}</span>
+          <span class="agent-pill" data-muse-detail-agent>
+            <span class="agent-pill-dot" style="background:${esc(targetMeta.color)}"></span>
+            <span>${esc(targetMeta.label)}</span>
+          </span>
+          <span class="timeline-ts" data-muse-detail-ts>${formatTime(lastTs)}</span>
+        </div>
+      </div>
+      <div class="inspector-actions">
+        <button type="button" class="icon-btn" data-clear-selection="1">닫기</button>
+      </div>
+    </div>
+
+    <section class="xray-section">
+      <div class="meta-grid">
+        <div class="meta-label">작업 ID</div>
+        <div class="meta-value meta-mono">${esc(taskId)}</div>
+        <div class="meta-label">실행 모드</div>
+        <div class="meta-value meta-mono" data-muse-detail-mode>${esc(task?.mode || "—")}</div>
+      </div>
+    </section>
+
+    <section class="xray-section">
+      <h3 class="xray-section-title">
+        <span>실시간 실행 로그</span>
+        <span class="xray-count" data-muse-log-count>불러오는 중…</span>
+      </h3>
+      <div class="muse-log-body" data-muse-log-body role="log" aria-live="polite">
+        <div class="muse-log-empty">실행 로그를 불러오는 중입니다…</div>
+      </div>
+    </section>
+
+    <section class="xray-section muse-final-section" data-muse-final-section hidden>
+      <h3 class="xray-section-title">
+        <span>최종 결과</span>
+        <span class="xray-count" data-muse-final-code></span>
+      </h3>
+      <div class="muse-final-summary" data-muse-final-summary></div>
+      <div class="muse-final-note" data-muse-final-note hidden></div>
+      <pre class="muse-final-output" data-muse-final-output hidden></pre>
+      <div class="muse-final-error" data-muse-final-error hidden></div>
+    </section>
+  `;
 }
 
 function renderSessionCard(session) {
@@ -175,22 +267,17 @@ function renderSessionView(session, state) {
                       .map((task) => {
                         const targetMeta = AGENT_META[task.target_agent] || { label: task.target_agent || "agent" };
                         const st = task.status || "pending";
-                        const badgeCls =
-                          st === "completed"
-                            ? "state-idle"
-                            : st === "running" || st === "claimed"
-                              ? "state-building"
-                              : st === "failed" || st === "rejected"
-                                ? "state-error"
-                                : "state-waiting";
+                        const badgeCls = museTaskBadgeClass(st);
                         return `
-                          <li class="timeline-item">
-                            <div class="timeline-item-head">
-                              <span class="state-badge ${badgeCls}">${esc(st)} · ${esc(targetMeta.label)}</span>
-                              <span class="timeline-ts">${formatTime(task.updated_at || task.created_at)}</span>
-                            </div>
-                            <div class="meta-mono">${esc(task.project || "—")} (${esc(task.mode || "workspace_write")})</div>
-                            <div>${esc(task.summary || task.prompt_preview || "—")}</div>
+                          <li class="timeline-item-btn-wrap">
+                            <button type="button" class="muse-task-btn" data-select-muse-task="${esc(task.id || "")}">
+                              <div class="timeline-item-head">
+                                <span class="state-badge ${badgeCls}">${esc(st)} · ${esc(targetMeta.label)}</span>
+                                <span class="timeline-ts">${formatTime(task.updated_at || task.created_at)}</span>
+                              </div>
+                              <div class="meta-mono">${esc(task.project || "—")} (${esc(task.mode || "workspace_write")})</div>
+                              <div class="muse-task-preview">${esc(task.summary || task.prompt_preview || "—")}</div>
+                            </button>
                           </li>
                         `;
                       })
@@ -615,8 +702,360 @@ function renderEcosystemSummary(state) {
 export function mountInspector(panelEl, store) {
   const editorPanel = createEditorPanel(panelEl, store);
 
+  let selectedMuseTaskId = readStoredMuseTaskId();
+  let mountedTaskId = null;
+  let pollTimer = null;
+  let pollToken = 0;
+  let logOffset = 0;
+  let logLineCount = 0;
+  let logTruncatedShown = false;
+  let autoScroll = true;
+  let lastEventTs = "";
+  let lastMeta = null;
+  let lastFinal = null;
+  let lastFinalRendered = null;
+  let logScrollEl = null;
+  const itemNodes = new Map();
+
+  function buildParsedLogNode(parsed) {
+    if (!parsed || parsed.kind === "skip") return null;
+
+    if (parsed.kind === "message") {
+      const el = document.createElement("div");
+      el.className = "muse-log-entry is-message";
+      const label = document.createElement("div");
+      label.className = "muse-log-entry-tag";
+      label.textContent = "에이전트 메시지";
+      const body = document.createElement("div");
+      body.className = "muse-log-entry-text";
+      body.textContent = parsed.text;
+      el.append(label, body);
+      return el;
+    }
+
+    if (parsed.kind === "reasoning") {
+      const details = document.createElement("details");
+      details.className = "muse-log-entry is-reasoning";
+      const summary = document.createElement("summary");
+      summary.className = "muse-log-entry-summary";
+      summary.textContent = "추론 내용 보기";
+      const body = document.createElement("div");
+      body.className = "muse-log-entry-text";
+      body.textContent = parsed.text;
+      details.append(summary, body);
+      return details;
+    }
+
+    if (parsed.kind === "command") {
+      const el = document.createElement("div");
+      const statusCls = parsed.inProgress
+        ? "is-running"
+        : parsed.exitCode !== null && parsed.exitCode !== 0
+          ? "is-err"
+          : "is-ok";
+      el.className = `muse-log-entry is-command ${statusCls}`;
+
+      const head = document.createElement("div");
+      head.className = "muse-log-cmd-head";
+      const cmdSpan = document.createElement("code");
+      cmdSpan.className = "muse-log-cmd-text";
+      cmdSpan.textContent = `$ ${parsed.command}`;
+      if (parsed.rawCommand) cmdSpan.title = parsed.rawCommand;
+
+      const badge = document.createElement("span");
+      badge.className = `muse-log-cmd-badge ${statusCls}`;
+      if (parsed.inProgress) {
+        badge.textContent = "실행 중…";
+      } else if (parsed.truncatedLine) {
+        badge.textContent = "일부 생략";
+      } else if (parsed.exitCode !== null) {
+        badge.textContent = `exit ${parsed.exitCode}`;
+      } else {
+        badge.textContent = "완료";
+      }
+      head.append(cmdSpan, badge);
+      el.appendChild(head);
+
+      const trimmedOut = (parsed.output || "").trimEnd();
+      if (trimmedOut) {
+        const lineCount = trimmedOut.split("\n").length;
+        const details = document.createElement("details");
+        details.className = "muse-log-cmd-details";
+        if ((parsed.exitCode !== null && parsed.exitCode !== 0) || (lineCount <= 3 && trimmedOut.length <= 240)) {
+          details.open = true;
+        }
+        const summary = document.createElement("summary");
+        summary.className = "muse-log-cmd-summary";
+        summary.textContent = parsed.truncatedLine
+          ? `출력 ${lineCount}줄 (일부 생략됨)`
+          : `출력 ${lineCount}줄`;
+        const pre = document.createElement("pre");
+        pre.className = "muse-log-cmd-out";
+        pre.textContent = trimmedOut;
+        details.append(summary, pre);
+        el.appendChild(details);
+      }
+      return el;
+    }
+
+    if (parsed.kind === "file_change") {
+      const el = document.createElement("div");
+      el.className = `muse-log-entry is-file-change ${parsed.inProgress ? "is-running" : ""}`;
+      const head = document.createElement("div");
+      head.className = "muse-log-entry-tag";
+      head.textContent = parsed.inProgress ? "파일 수정 중…" : "파일 변경";
+      el.appendChild(head);
+      const list = document.createElement("div");
+      list.className = "muse-log-file-list";
+      for (const ch of parsed.changes || []) {
+        const row = document.createElement("div");
+        row.className = "muse-log-file-row";
+        const kindBadge = document.createElement("span");
+        kindBadge.className = `muse-log-file-kind is-${ch.kind || "update"}`;
+        kindBadge.textContent = ch.kind || "update";
+        const pathSpan = document.createElement("code");
+        pathSpan.textContent = ch.path || "";
+        row.append(kindBadge, pathSpan);
+        list.appendChild(row);
+      }
+      el.appendChild(list);
+      return el;
+    }
+
+    if (parsed.kind === "error") {
+      const el = document.createElement("div");
+      el.className = "muse-log-entry is-error";
+      el.textContent = parsed.text;
+      return el;
+    }
+
+    const el = document.createElement("div");
+    el.className = "muse-log-entry is-system";
+    el.textContent = parsed.detail ? `${parsed.label} · ${parsed.detail}` : parsed.label;
+    return el;
+  }
+
+  function onLogScroll() {
+    if (!logScrollEl) return;
+    autoScroll = logScrollEl.scrollHeight - logScrollEl.scrollTop - logScrollEl.clientHeight <= 24;
+  }
+
+  function detachLogScroll() {
+    if (logScrollEl) {
+      logScrollEl.removeEventListener("scroll", onLogScroll);
+      logScrollEl = null;
+    }
+  }
+
+  function stopPolling() {
+    pollToken += 1;
+    if (pollTimer !== null) {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  function resetTaskView() {
+    stopPolling();
+    detachLogScroll();
+    mountedTaskId = null;
+    logOffset = 0;
+    logLineCount = 0;
+    logTruncatedShown = false;
+    autoScroll = true;
+    lastEventTs = "";
+    lastMeta = null;
+    lastFinal = null;
+    lastFinalRendered = null;
+    itemNodes.clear();
+  }
+
+  function findMuseTask(state, taskId) {
+    return (state.museTasks || []).find((t) => String(t.id || "") === String(taskId)) || null;
+  }
+
+  function updateDetailHeader(task, meta, finalRec) {
+    const status = finalRec?.status || task?.status || meta?.status || "pending";
+    const project = task?.project || meta?.project || "—";
+    const agentKey = task?.target_agent || meta?.agent || "";
+    const targetMeta = AGENT_META[agentKey] || { label: agentKey || "agent", color: "#78716C" };
+    const mode = task?.mode || meta?.mode || "—";
+    const ts = lastEventTs || finalRec?.ts || task?.updated_at || task?.created_at || meta?.ts || "";
+
+    const projEl = panelEl.querySelector("[data-muse-detail-project]");
+    if (projEl) projEl.textContent = project;
+
+    const statusEl = panelEl.querySelector("[data-muse-detail-status]");
+    if (statusEl) {
+      statusEl.textContent = status;
+      statusEl.className = `state-badge ${museTaskBadgeClass(status)}`;
+    }
+
+    const agentEl = panelEl.querySelector("[data-muse-detail-agent]");
+    if (agentEl) {
+      agentEl.innerHTML = `<span class="agent-pill-dot" style="background:${esc(targetMeta.color)}"></span><span>${esc(targetMeta.label)}</span>`;
+    }
+
+    const modeEl = panelEl.querySelector("[data-muse-detail-mode]");
+    if (modeEl) modeEl.textContent = mode;
+
+    const tsEl = panelEl.querySelector("[data-muse-detail-ts]");
+    if (tsEl) tsEl.textContent = formatTime(ts);
+  }
+
+  function renderFinalBlock(finalRec) {
+    const section = panelEl.querySelector("[data-muse-final-section]");
+    if (!section || !finalRec) return;
+    const key = JSON.stringify(finalRec);
+    if (key === lastFinalRendered) return;
+    lastFinalRendered = key;
+    section.hidden = false;
+
+    const codeEl = section.querySelector("[data-muse-final-code]");
+    if (codeEl) {
+      codeEl.textContent = finalRec.exit_code !== null && finalRec.exit_code !== undefined ? `exit ${finalRec.exit_code}` : "";
+    }
+    const summaryEl = section.querySelector("[data-muse-final-summary]");
+    if (summaryEl) {
+      summaryEl.textContent = finalRec.summary || "";
+      summaryEl.hidden = !finalRec.summary;
+    }
+    const noteEl = section.querySelector("[data-muse-final-note]");
+    if (noteEl) {
+      noteEl.textContent = finalRec.session_note || "";
+      noteEl.hidden = !finalRec.session_note;
+    }
+    const outputEl = section.querySelector("[data-muse-final-output]");
+    if (outputEl) {
+      outputEl.textContent = finalRec.output || "";
+      outputEl.hidden = !finalRec.output;
+    }
+    const errorEl = section.querySelector("[data-muse-final-error]");
+    if (errorEl) {
+      errorEl.textContent = finalRec.error || "";
+      errorEl.hidden = !finalRec.error;
+    }
+  }
+
+  async function pollTaskLog(taskId, token) {
+    if (token !== pollToken || mountedTaskId !== taskId) return;
+    try {
+      const res = await fetch(`/api/muse-tasks/${encodeURIComponent(taskId)}/log?offset=${logOffset}`);
+      if (token !== pollToken || mountedTaskId !== taskId) return;
+      if (!res.ok) {
+        const bodyEl = panelEl.querySelector("[data-muse-log-body]");
+        const countEl = panelEl.querySelector("[data-muse-log-count]");
+        if (countEl) countEl.textContent = "오류";
+        if (bodyEl && logLineCount === 0) {
+          bodyEl.innerHTML = `<div class="muse-log-empty">실행 로그를 불러오지 못했습니다 (HTTP ${res.status}).</div>`;
+        }
+        return;
+      }
+      const data = await res.json();
+      if (token !== pollToken || mountedTaskId !== taskId) return;
+
+      const state = store.getState();
+      const task = findMuseTask(state, taskId) || data.task || null;
+      const bodyEl = panelEl.querySelector("[data-muse-log-body]");
+      const countEl = panelEl.querySelector("[data-muse-log-count]");
+
+      if (!data.exists) {
+        if (countEl) countEl.textContent = "로그 없음";
+        if (bodyEl && logLineCount === 0) {
+          bodyEl.innerHTML = `<div class="muse-log-empty">이 작업의 로컬 실행 로그가 없습니다 (기능 추가 이전 실행)</div>`;
+        }
+        updateDetailHeader(task, null, null);
+        const st = task?.status || "";
+        if (MUSE_ACTIVE_STATUSES.has(st)) {
+          pollTimer = setTimeout(() => pollTaskLog(taskId, token), 1500);
+        }
+        return;
+      }
+
+      const events = Array.isArray(data.events) ? data.events : [];
+      if (bodyEl && logLineCount === 0 && (events.length > 0 || data.final || data.truncated)) {
+        bodyEl.innerHTML = "";
+      }
+      if (bodyEl && events.length > 0) {
+        const frag = document.createDocumentFragment();
+        for (const ev of events) {
+          const stream = ev.stream === "stderr" ? "stderr" : "stdout";
+          const parsed = parseCodexLogEvent(ev.text ?? "", stream);
+          if (parsed) {
+            const node = buildParsedLogNode(parsed);
+            if (node) {
+              if (parsed.itemId && itemNodes.has(parsed.itemId)) {
+                const prev = itemNodes.get(parsed.itemId);
+                if (prev && (prev.isConnected || prev.parentNode)) {
+                  prev.replaceWith(node);
+                } else {
+                  frag.appendChild(node);
+                }
+              } else {
+                frag.appendChild(node);
+              }
+              if (parsed.itemId) {
+                itemNodes.set(parsed.itemId, node);
+              }
+            }
+          } else {
+            const lineEl = document.createElement("div");
+            lineEl.className = `muse-log-line is-${stream}`;
+            lineEl.textContent = ev.text ?? "";
+            frag.appendChild(lineEl);
+          }
+          if (ev.ts) lastEventTs = ev.ts;
+        }
+        bodyEl.appendChild(frag);
+        logLineCount += events.length;
+        if (autoScroll) {
+          bodyEl.scrollTop = bodyEl.scrollHeight;
+        }
+      } else if (bodyEl && logLineCount === 0 && !data.final && !data.truncated) {
+        bodyEl.innerHTML = `<div class="muse-log-empty">출력을 기다리는 중입니다…</div>`;
+      }
+
+      if (data.truncated && !logTruncatedShown && bodyEl) {
+        logTruncatedShown = true;
+        const notice = document.createElement("div");
+        notice.className = "muse-log-truncated";
+        notice.textContent = "로그가 최대 크기(512KB)에 도달해 이후 출력이 생략되었습니다.";
+        bodyEl.appendChild(notice);
+        if (autoScroll) {
+          bodyEl.scrollTop = bodyEl.scrollHeight;
+        }
+      }
+
+      if (typeof data.next_offset === "number" && data.next_offset >= logOffset) {
+        logOffset = data.next_offset;
+      }
+      if (countEl) {
+        countEl.textContent = `${logLineCount}줄`;
+      }
+      if (data.meta) lastMeta = data.meta;
+      if (data.final) {
+        lastFinal = data.final;
+        if (data.final.ts) lastEventTs = data.final.ts;
+        renderFinalBlock(data.final);
+      }
+      updateDetailHeader(task, lastMeta, lastFinal);
+
+      const currentStatus = data.final?.status || task?.status || "";
+      if (!data.final && (MUSE_ACTIVE_STATUSES.has(currentStatus) || !currentStatus)) {
+        pollTimer = setTimeout(() => pollTaskLog(taskId, token), 1500);
+      }
+    } catch {
+      if (token !== pollToken || mountedTaskId !== taskId) return;
+      const task = findMuseTask(store.getState(), taskId);
+      if (!task || MUSE_ACTIVE_STATUSES.has(task.status || "")) {
+        pollTimer = setTimeout(() => pollTaskLog(taskId, token), 1500);
+      }
+    }
+  }
+
   function render(state) {
     if (state.editMode) {
+      resetTaskView();
       editorPanel.render(state);
       return;
     }
@@ -624,10 +1063,30 @@ export function mountInspector(panelEl, store) {
     if (state.selectedSessionId) {
       const session = (state.sessions || []).find((s) => s.session_id === state.selectedSessionId);
       if (session) {
+        if (session.agent === "muse" && selectedMuseTaskId) {
+          const task = findMuseTask(state, selectedMuseTaskId);
+          if (mountedTaskId === selectedMuseTaskId && panelEl.querySelector("[data-muse-log-body]")) {
+            updateDetailHeader(task, lastMeta, lastFinal);
+            return;
+          }
+          resetTaskView();
+          mountedTaskId = selectedMuseTaskId;
+          panelEl.innerHTML = renderMuseTaskDetailShell(session, task, selectedMuseTaskId);
+          logScrollEl = panelEl.querySelector("[data-muse-log-body]");
+          if (logScrollEl) {
+            logScrollEl.addEventListener("scroll", onLogScroll);
+          }
+          const token = ++pollToken;
+          pollTaskLog(selectedMuseTaskId, token);
+          return;
+        }
+        resetTaskView();
         panelEl.innerHTML = renderSessionView(session, state);
         return;
       }
     }
+
+    resetTaskView();
 
     if (state.selectedProjectId) {
       if (state.selectedProjectId === "Lounge") {
@@ -687,6 +1146,19 @@ export function mountInspector(panelEl, store) {
     const target = ev.target.closest("button");
     if (!target || !panelEl.contains(target)) return;
 
+    if (target.dataset.selectMuseTask) {
+      selectedMuseTaskId = target.dataset.selectMuseTask;
+      writeStoredMuseTaskId(selectedMuseTaskId);
+      render(store.getState());
+      return;
+    }
+    if (target.dataset.closeMuseTask) {
+      selectedMuseTaskId = "";
+      writeStoredMuseTaskId("");
+      resetTaskView();
+      render(store.getState());
+      return;
+    }
     if (target.dataset.openAgent) {
       handleOpenAgent(target);
       return;
@@ -725,6 +1197,7 @@ export function mountInspector(panelEl, store) {
 
   return {
     destroy() {
+      resetTaskView();
       unsubscribe();
       panelEl.removeEventListener("click", onClick);
       editorPanel.destroy();

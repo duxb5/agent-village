@@ -76,5 +76,5 @@ git diff --check
 - [Agent Village 구현 계획서](docs/superpowers/plans/2026-11-26-agent-village.md)
 - [가구 에셋 설계 및 아틀라스 재빌드](docs/superpowers/specs/2026-11-26-room-furniture-art-design.md)
 - [2026-11-25 킥오프 브레인스토밍](docs/2026-11-25-kickoff-ideas.md)
-- [다른 사람 PC 배포 계획](docs/2026-11-27-distribution-plan.md) · 배포본 만들기: `py scripts/export_release.py <폴더>`(뺄 목록 `release-exclude.txt`)
+- [다른 사람 PC 배포 계획](docs/2026-11-27-distribution-plan.md) · 공개 배포본 올리기: `py scripts/export_release.py --publish`(임시 폴더에서 만들어 `duxb5/agent-village`에 push, 뺄 목록 `release-exclude.txt`. 원본은 이 저장소 하나만 관리하고 배포 폴더를 `projects/` 안에 만들지 않는다)
 - [작업 목록](TASKS.md) · [인수인계](HANDOFF.md) · [프로젝트 규칙](AGENTS.md)

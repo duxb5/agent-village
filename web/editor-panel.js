@@ -150,7 +150,7 @@ export function createEditorPanel(panelEl, store) {
 
   function renderFloorRoster(state, resolved) {
     const allRooms = [];
-    for (const fl of ["2F", "1F", "B1"]) {
+    for (const fl of ["3F", "2F", "1F", "B1"]) {
       for (const spec of resolved?.byFloor?.[fl] || []) {
         allRooms.push(spec);
       }
@@ -173,7 +173,7 @@ export function createEditorPanel(panelEl, store) {
                     ${esc(getRoomDisplayName(spec.id, state))}
                   </button>
                   <div class="editor-roster-floors">
-                    ${["2F", "1F", "B1"]
+                    ${["3F", "2F", "1F", "B1"]
                       .map(
                         (fl) =>
                           `<button type="button" class="editor-mini-btn ${spec.floor === fl ? "is-active" : ""}" data-assign-room-id="${esc(spec.id)}" data-assign-floor="${fl}">${fl}</button>`
@@ -231,12 +231,18 @@ export function createEditorPanel(panelEl, store) {
             <span class="inspector-tier-badge">${esc(curFloor)} · ${gw} × ${gh}</span>
           </h3>
           <div class="editor-room-name">${esc(getRoomDisplayName(roomId, state))}</div>
+          ${
+            spec?.ghost
+              ? `<div class="editor-sub-hint">이 PC에 폴더가 없는 방입니다(다른 PC 배치). 옮길 수 있고, 더 안 쓰면 배치에서 지울 수 있습니다.</div>
+                 <button type="button" class="editor-action-btn" data-remove-room-layout="1">배치에서 지우기</button>`
+              : ""
+          }
         </section>
 
         <section class="xray-section">
           <h3 class="xray-section-title"><span>층 이동</span></h3>
           <div class="editor-btn-group">
-            ${["2F", "1F", "B1"]
+            ${["3F", "2F", "1F", "B1"]
               .map(
                 (fl) =>
                   `<button type="button" class="editor-seg-btn ${curFloor === fl ? "is-active" : ""}" data-move-room-floor="${fl}">${fl}</button>`
@@ -318,6 +324,7 @@ export function createEditorPanel(panelEl, store) {
 
   let lastRenderSig = "";
   let scaleDragBeforeLayout = null;
+  let charScaleDragBeforeLayout = null;
 
   function renderCharSizeControl(state) {
     const v = Number(state.layout?.settings?.charScale) || 1;
@@ -439,7 +446,7 @@ export function createEditorPanel(panelEl, store) {
     if (btn.dataset.selectRosterRoom) {
       const fl = btn.dataset.rosterFloor;
       if (fl && state.activeFloor !== fl) {
-        store.setActiveFloor(fl);
+        store.setFloor(fl);
       }
       store.selectEditTarget(btn.dataset.selectRosterRoom, null);
       return;
@@ -454,6 +461,12 @@ export function createEditorPanel(panelEl, store) {
     }
     if (btn.dataset.setDoorSide && state.selectedEditRoomId) {
       store.updateRoomLayout(state.selectedEditRoomId, { doorSide: btn.dataset.setDoorSide });
+      return;
+    }
+    if (btn.dataset.removeRoomLayout && state.selectedEditRoomId) {
+      if (window.confirm("이 방을 공유 배치에서 지울까요? (Ctrl+Z로 되돌릴 수 있습니다)")) {
+        store.removeRoomFromLayout(state.selectedEditRoomId);
+      }
       return;
     }
     if (btn.dataset.resetRoomProps && state.selectedEditRoomId) {
@@ -495,6 +508,7 @@ export function createEditorPanel(panelEl, store) {
       return;
     }
     if (ev.target.id === "editor-char-scale") {
+      if (!charScaleDragBeforeLayout) charScaleDragBeforeLayout = structuredClone(state.layout);
       const val = Number(ev.target.value);
       const label = panelEl.querySelector("#editor-char-scale-val");
       if (label) label.textContent = `${val.toFixed(2)}x`;
@@ -507,7 +521,7 @@ export function createEditorPanel(panelEl, store) {
       if (label) label.textContent = `${val.toFixed(2)}x`;
       if (state.selectedEditRoomId && state.selectedEditPropUid) {
         if (!scaleDragBeforeLayout) {
-          scaleDragBeforeLayout = true;
+          scaleDragBeforeLayout = structuredClone(state.layout);
         }
         store.updateRoomProp(
           state.selectedEditRoomId,
@@ -523,20 +537,21 @@ export function createEditorPanel(panelEl, store) {
     const state = store.getState();
     if (!state.editMode) return;
     if (ev.target.id === "editor-char-scale") {
-      store.setCharScale(Number(ev.target.value));
+      store.setCharScale(Number(ev.target.value), { undoLayout: charScaleDragBeforeLayout });
+      charScaleDragBeforeLayout = null;
       return;
     }
     if (ev.target.id === "editor-prop-scale") {
-      scaleDragBeforeLayout = null;
       const val = Number(ev.target.value);
       if (state.selectedEditRoomId && state.selectedEditPropUid) {
         store.updateRoomProp(
           state.selectedEditRoomId,
           state.selectedEditPropUid,
           { scale: val },
-          { pushUndo: true, schedule: true }
+          { undoLayout: scaleDragBeforeLayout }
         );
       }
+      scaleDragBeforeLayout = null;
     }
   }
 

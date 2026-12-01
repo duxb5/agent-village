@@ -14,11 +14,35 @@ export const GRID_ROWS = 16;
 // Top-right elevator + call buttons. Fixed, never editable, never overlapped by rooms.
 export const ELEVATOR_GRID_LOCK = Object.freeze({ gx: 19, gy: 0, gw: 5, gh: 6 });
 
-export const FLOOR_IDS = Object.freeze(["B1", "1F", "2F"]);
+export const FLOOR_IDS = Object.freeze(["B1", "1F", "2F", "3F"]);
+// 3F: rooms for projects that exist only on some PCs (e.g. home-only `wine`, work-PC-only repos).
+export const LOCAL_FLOOR_ID = "3F";
 export const DOOR_SIDES = Object.freeze(["top", "bottom", "left", "right"]);
 export const HUB_IDS = Object.freeze(["hub:auth", "hub:mcp", "hub:skills"]);
 export const LOUNGE_ID = "Lounge";
 export const ENTRANCE_ID = "Entrance";
+
+// Same project under different folder names on different PCs ("Agent visualization" vs "agent-visualization").
+export const roomAliasKey = (id) => String(id ?? "").trim().toLowerCase().replace(/[\s_]+/g, "-");
+
+/**
+ * Layout keys that belong to projects whose folder is not on this PC (ghost rooms). Only computed when a
+ * real topology is given; keys hidden on purpose here (topology.hidden: exclude/auto_hidden) and keys that
+ * match a present project under another spelling are not ghosts.
+ */
+export function ghostRoomIds(projects = [], customLayout = null, topology = null) {
+  const rooms = customLayout?.rooms;
+  if (!rooms || typeof rooms !== "object" || !Array.isArray(topology?.projects)) return [];
+  const present = new Set([...HUB_IDS, ENTRANCE_ID, LOUNGE_ID].map(roomAliasKey));
+  for (const p of [...(Array.isArray(projects) ? projects : []), ...topology.projects]) {
+    const id = typeof p === "string" ? p : p?.id ?? p?.name;
+    if (typeof id === "string" && id) present.add(roomAliasKey(id));
+  }
+  const hidden = new Set((Array.isArray(topology.hidden) ? topology.hidden : []).map(roomAliasKey));
+  return Object.keys(rooms)
+    .filter((id) => !present.has(roomAliasKey(id)) && !hidden.has(roomAliasKey(id)) && customRoom(id, customLayout))
+    .sort();
+}
 
 export const PROP_CATEGORIES = Object.freeze([
   Object.freeze({ id: "desks", label: "책상·작업" }),
@@ -455,9 +479,10 @@ const projectId = (p) => (typeof p === "string" ? p : p?.id ?? p?.name);
  * Resolve every visible room (3 hubs + Entrance + Lounge + given projects) to a grid spec.
  * Order of precedence: valid customLayout.rooms entry > default seed (if still on its default
  * floor) > deterministic auto-placement (sorted by id) into free cells of the effective floor.
- * Keys in customLayout for projects not present here are ignored (and preserved by the caller).
+ * Keys in customLayout for projects not present here become ghost rooms (`ghost: true`, drawn faint) when
+ * a topology is given; without one they are ignored. Either way the caller preserves them.
  *
- * @returns {{ byFloor: Record<"B1"|"1F"|"2F", object[]>, byId: Map<string, object> }}
+ * @returns {{ byFloor: Record<"B1"|"1F"|"2F"|"3F", object[]>, byId: Map<string, object> }}
  */
 export function resolveAllRooms(projects = [], customLayout = null, topology = null) {
   const entries = new Map();
@@ -467,8 +492,10 @@ export function resolveAllRooms(projects = [], customLayout = null, topology = n
     if (typeof id !== "string" || !id || entries.has(id)) continue;
     entries.set(id, typeof p === "object" ? p : null);
   }
+  const ghosts = new Set(ghostRoomIds(projects, customLayout, topology));
+  for (const id of ghosts) entries.set(id, null);
 
-  const byFloor = { B1: [], "1F": [], "2F": [] };
+  const byFloor = { B1: [], "1F": [], "2F": [], "3F": [] };
   const byId = new Map();
   const pending = [];
   const place = (spec) => {
@@ -487,6 +514,7 @@ export function resolveAllRooms(projects = [], customLayout = null, topology = n
     const project = findProject(id, topology) || ownProject;
     const floor = floorFor(id, project, customLayout);
     const base = { id, kind: roomKind(id), floor };
+    if (ghosts.has(id)) base.ghost = true;
     const custom = customRoom(id, customLayout);
     const seed = Object.hasOwn(DEFAULT_ROOM_LAYOUT, id) ? DEFAULT_ROOM_LAYOUT[id] : null;
     if (custom) {
@@ -501,7 +529,7 @@ export function resolveAllRooms(projects = [], customLayout = null, topology = n
   // Bigger rooms first so they get space; then by id for a stable result.
   const tierOf = (b) => (Number.isInteger(b.tier) ? b.tier : 3);
   pending.sort((a, b) => tierOf(b) - tierOf(a) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  const overflowCount = { B1: 0, "1F": 0, "2F": 0 };
+  const overflowCount = { B1: 0, "1F": 0, "2F": 0, "3F": 0 };
   for (const base of pending) {
     const slot = findAutoSlot(byFloor[base.floor], overflowCount[base.floor], autoSizesFor(base.tier));
     if (slot.overflow) overflowCount[base.floor] += 1;
@@ -662,7 +690,9 @@ export function arrangeFloorGrid(floorRooms = [], topology = null) {
 
   // Place remaining projects in bottom band (gx 0.5..23.5, gy 7.0..15.0).
   const n = remainingProjects.length;
-  if (n === 0) return result;
+  if (n === 0) {
+    return Object.values(result).every((room) => room.gw >= 3 && room.gh >= 3 && room.gx + room.gw <= 18.5) ? result : {};
+  }
 
   if (n <= 3) {
     // Single spacious row; if no shared rooms and <=2 items, align to 18-col width with top band.
@@ -670,24 +700,13 @@ export function arrangeFloorGrid(floorRooms = [], topology = null) {
     const gy = shared.length === 0 ? 8.0 : 7.5;
     const gh = shared.length === 0 ? 7.0 : 7.5;
     placeRow(remainingProjects, 0.5, bandW, gy, gh, "top", 0.5);
-  } else if (n <= 8) {
+  } else {
     const row1Count = Math.ceil(n / 2);
     const row1 = remainingProjects.slice(0, row1Count);
     const row2 = remainingProjects.slice(row1Count);
     placeRow(row1, 0.5, 23, 7.0, 4.0, "top", 0.5);
     placeRow(row2, 0.5, 23, 11.5, 3.5, "top", 0.5);
-  } else {
-    const perRow = Math.ceil(n / 3);
-    const rows = [
-      remainingProjects.slice(0, perRow),
-      remainingProjects.slice(perRow, perRow * 2),
-      remainingProjects.slice(perRow * 2),
-    ].filter((r) => r.length > 0);
-    const ys = [7.0, 10.0, 13.0];
-    rows.forEach((rowItems, idx) => {
-      placeRow(rowItems, 0.5, 23, ys[idx], 2.5, "top", 0.5);
-    });
   }
 
-  return result;
+  return Object.values(result).every((room) => room.gw >= 3 && room.gh >= 3 && room.gx + room.gw <= 23.5) ? result : {};
 }

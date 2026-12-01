@@ -117,7 +117,7 @@ function bootstrap() {
     }
 
     // Floor switcher sync + active/working agent counts per floor
-    const floorCounts = { B1: { total: 0, working: 0 }, "1F": { total: 0, working: 0 }, "2F": { total: 0, working: 0 }, ALL: { total: 0, working: 0 } };
+    const floorCounts = { B1: { total: 0, working: 0 }, "1F": { total: 0, working: 0 }, "2F": { total: 0, working: 0 }, "3F": { total: 0, working: 0 }, ALL: { total: 0, working: 0 } };
     const workingStates = new Set(["building", "thinking", "waiting", "error"]);
     for (const s of state.sessions || []) {
       const fl = getRoomFloor(s.project || "Lounge", state.topology, state.layout);
@@ -237,6 +237,7 @@ function bootstrap() {
     if (ev.key === "1") store.setFloor("B1");
     else if (ev.key === "2") store.setFloor("1F");
     else if (ev.key === "3") store.setFloor("2F");
+    else if (ev.key === "4") store.setFloor("3F");
     else if (ev.key === "0") store.setFloor("ALL");
   });
 
@@ -266,7 +267,6 @@ function bootstrap() {
 
   store.subscribe((state) => {
     syncToolbar(state);
-    relationsOverlay.render();
   });
 
   syncToolbar(store.getState());

@@ -91,6 +91,15 @@ class LayoutStoreUnitTests(unittest.TestCase):
         result = validate_layout({"version": 1}, self.allowed)
         self.assertEqual(result, EMPTY_LAYOUT)
 
+    def test_validate_removed_rooms_tombstones(self):
+        payload = valid_layout()
+        payload["removedRooms"] = ["old-repo", "personal-wiki", "old-repo"]
+        # Present rooms cancel their own tombstone; duplicates collapse.
+        self.assertEqual(validate_layout(payload, self.allowed)["removedRooms"], ["old-repo"])
+        payload["removedRooms"] = "old-repo"
+        with self.assertRaises(ValueError):
+            validate_layout(payload, self.allowed)
+
     def test_validate_rejections(self):
         cases = {
             "not dict": lambda p: [],
@@ -107,7 +116,7 @@ class LayoutStoreUnitTests(unittest.TestCase):
             "gx not half step": lambda p: p["rooms"]["personal-wiki"].update(gx=0.3),
             "gx string": lambda p: p["rooms"]["personal-wiki"].update(gx="0"),
             "gx NaN": lambda p: p["rooms"]["personal-wiki"].update(gx=float("nan")),
-            "bad floor": lambda p: p["rooms"]["personal-wiki"].update(floor="3F"),
+            "bad floor": lambda p: p["rooms"]["personal-wiki"].update(floor="4F"),
             "bad doorSide": lambda p: p["rooms"]["personal-wiki"].update(doorSide="diagonal"),
             "missing gh": lambda p: p["rooms"]["personal-wiki"].pop("gh"),
             "room not dict": lambda p: p["rooms"].update(x="1F"),
